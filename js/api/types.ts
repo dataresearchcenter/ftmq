@@ -25,7 +25,8 @@ export interface IFacetValue {
   readonly metrics: IMetrics;
 }
 
-// grouped aggregations, Aleph `facets`: the top buckets, `total` distinct values
+// grouped aggregations, Aleph `facets`: the top buckets (a page of them with
+// `facet_offset`), `total` distinct values or, under a `facet_filter`, passing buckets
 export type IFacets = {
   readonly [field: string]: {
     readonly values: IFacetValue[];

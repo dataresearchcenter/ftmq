@@ -10,9 +10,11 @@ SQL backend compiles the same specs.
 
 from __future__ import annotations
 
+import re
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Iterable, Iterator, Mapping, TypeAlias, cast
 
 from anystore.util import clean_dict
@@ -20,6 +22,7 @@ from banal import ensure_list
 from followthemoney.types import registry
 
 from ftmq.query.exceptions import QueryError
+from ftmq.query.leaves import MATCHERS, ORDERED_COMPARATORS
 from ftmq.query.refs import Ref, ref_from_wire
 from ftmq.types import Entity
 
@@ -31,6 +34,9 @@ AggregatorResult: TypeAlias = dict[str, Any]
 FUNCTIONS: frozenset[str] = frozenset({"min", "max", "sum", "avg", "count"})
 # buckets per facet (Aleph's default)
 DEFAULT_FACET_SIZE = 20
+# a facet filter's bound: a plain decimal, spelled the same in python and js,
+# its integer part inside sql's bigint
+THRESHOLD = re.compile(r"-?[0-9]{1,18}(\.[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -124,6 +130,106 @@ def make_facet_order(func: str, ref: Ref, ascending: bool = False) -> FacetOrder
     return FacetOrder(func=agg.func, ref=agg.ref, ascending=ascending)
 
 
+@dataclass(frozen=True)
+class FacetFilter:
+    """Keeps the facet buckets whose grouped metric passes a bound.
+
+    Wire spelling: `<func>:<field>:<op>:<value>`.
+    """
+
+    func: str
+    ref: Ref
+    op: str
+    value: str
+
+    @property
+    def wire(self) -> str:
+        """E.g. `sum:properties.amountEur:gte:1000000`."""
+        return f"{self.func}:{self.ref.wire}:{self.op}:{self.value}"
+
+    @classmethod
+    def from_wire(cls, value: str) -> FacetFilter:
+        """Parse the wire spelling.
+
+        Args:
+            value: E.g. `sum:properties.amountEur:gte:1000000`.
+
+        Returns:
+            The facet filter.
+        """
+        parts = value.split(":")
+        if len(parts) != 4:
+            raise QueryError(
+                f"Invalid facet filter: `{value}` - expected "
+                "`<func>:<field>:<op>:<value>`"
+            )
+        func, field, op, bound = parts
+        return make_facet_filter(func, ref_from_wire(field), op, bound)
+
+    @property
+    def number(self) -> int | float:
+        """The bound as a number."""
+        return float(self.value) if "." in self.value else int(self.value)
+
+    def filters(self, agg: Agg) -> bool:
+        """Whether this filters by `agg` (ignoring its grouping)."""
+        return agg.func == self.func and agg.ref == self.ref
+
+    def match(self, value: Value | None) -> bool:
+        """Whether a bucket's metric passes the bound (a missing one never does)."""
+        return value is not None and bool(MATCHERS[self.op](value, self.number))
+
+
+def make_facet_filter(
+    func: str, ref: Ref, op: str, value: int | float | str
+) -> FacetFilter:
+    """Validate and build a `FacetFilter`.
+
+    Args:
+        func: The aggregation function.
+        ref: The aggregated field; a number unless `func` is `count`.
+        op: `gt`, `gte`, `lt` or `lte`.
+        value: The bound, a plain decimal (no exponent, at most 18 integer
+            digits).
+
+    Returns:
+        The facet filter.
+    """
+    agg = make_agg(func, ref)
+    if op not in ORDERED_COMPARATORS:
+        raise QueryError(
+            f"Invalid facet filter comparator: `{op}` - one of "
+            f"({', '.join(sorted(ORDERED_COMPARATORS))})"
+        )
+    if func != "count" and not agg.ref.is_numeric:
+        raise QueryError(
+            f"Invalid facet filter: `{func}` of `{agg.ref.wire}` is not a number"
+        )
+    if isinstance(value, float):
+        # as javascript spells it: no exponent, a whole number as an int, no -0
+        value = format(Decimal(repr(value + 0)), "f").removesuffix(".0")
+    bound = value if isinstance(value, str) else str(value)
+    if isinstance(value, bool) or not THRESHOLD.fullmatch(bound):
+        raise QueryError(
+            f"Invalid facet filter bound: `{value}` - not a plain decimal of at "
+            "most 18 integer digits"
+        )
+    return FacetFilter(func=agg.func, ref=agg.ref, op=op, value=bound)
+
+
+def filters_for(
+    group: Ref, aggs: Iterable[Agg], filters: Iterable[FacetFilter]
+) -> dict[Agg, list[FacetFilter]]:
+    """The filters on the buckets of facet `group`, keyed by the spec they read."""
+    grouped = [a for a in aggs if group in a.groups]
+    res: dict[Agg, list[FacetFilter]] = defaultdict(list)
+    for f in filters:
+        agg = next((a for a in grouped if f.filters(a)), None)
+        if agg is not None:
+            res[agg].append(f)
+    return dict(res)
+
+
 def groupers(aggs: Iterable[Agg]) -> set[Ref]:
     """The fields the given specs group by (the facets of a query)."""
     return {g for agg in aggs for g in agg.groups}
@@ -198,10 +304,14 @@ class Aggregator:
         aggs: Iterable[Agg],
         sizes: Mapping[Ref, int] | None = None,
         order: FacetOrder | None = None,
+        filters: Iterable[FacetFilter] = (),
+        offsets: Mapping[Ref, int] | None = None,
     ) -> None:
         self.aggs: list[Agg] = list(aggs)
         self.sizes: dict[Ref, int] = dict(sizes or {})
         self.order = order
+        self.filters: tuple[FacetFilter, ...] = tuple(filters)
+        self.offsets: dict[Ref, int] = dict(offsets or {})
         self._groupers = groupers(self.aggs)
         self._values: dict[Agg, Values] = defaultdict(list)
         self._grouped: dict[Agg, dict[Ref, dict[str, Values]]] = defaultdict(
@@ -235,8 +345,27 @@ class Aggregator:
             self.collect(proxy)
             yield proxy
 
-    def _top(self, group: Ref) -> list[str]:
-        """Top buckets of `group` by entity count or facet sort, ties by value."""
+    def _passing(self, group: Ref) -> set[str] | None:
+        """The buckets of `group` passing its facet filters, `None` if unfiltered."""
+        applicable = filters_for(group, self.aggs, self.filters)
+        if not applicable:
+            return None
+        passing = set(self._entities[group])
+        for agg, filters in applicable.items():
+            grouped = self._grouped[agg][group]
+            passing = {
+                g
+                for g in passing
+                if all(
+                    f.match(reduce_values(agg.func, grouped.get(g, [])))
+                    for f in filters
+                )
+            }
+        return passing
+
+    def _top(self, group: Ref, passing: set[str] | None = None) -> list[str]:
+        """A page of the passing buckets of `group`, ranked by entity count or
+        facet sort (a bucket without that metric last), ties by value."""
         order = self.order
         ranking = next(
             (a for a in self.aggs if order and order.orders(a) and group in a.groups),
@@ -252,18 +381,24 @@ class Aggregator:
             }
             ranked = sorted(g for g, v in values.items() if v is not None)
             ranked.sort(key=lambda g: cast(Any, values[g]), reverse=not order.ascending)
-        return ranked[: self.sizes.get(group, DEFAULT_FACET_SIZE)]
+            ranked += sorted(g for g in self._entities[group] if values.get(g) is None)
+        if passing is not None:
+            ranked = [g for g in ranked if g in passing]
+        offset = self.offsets.get(group, 0)
+        return ranked[offset : offset + self.sizes.get(group, DEFAULT_FACET_SIZE)]
 
     @property
     def result(self) -> AggregatorResult:
         """The reduced result, keyed by the wire spelling of each field.
 
-        `{func: {field: value}, "groups": {group: {func: {field: {bucket: value}}}}}`,
-        empties removed, each group capped to its top buckets.
+        `{func: {field: value}, "groups": {group: {func: {field: {bucket: value}}}},
+        "totals": {group: passing buckets}}`, empties removed, each group cut to
+        its page of buckets. `totals` only has the facets a facet filter applies to.
         """
         res: Any = defaultdict(dict)
         groups: Any = defaultdict(lambda: defaultdict(dict))
-        top = {group: self._top(group) for group in self._groupers}
+        passing = {group: self._passing(group) for group in self._groupers}
+        top = {group: self._top(group, passing[group]) for group in self._groupers}
         for agg in self.aggs:
             res[agg.func][agg.key] = reduce_values(agg.func, self._values[agg])
             for group in agg.groups:
@@ -274,6 +409,7 @@ class Aggregator:
                     if g in grouped
                 }
         res["groups"] = groups
+        res["totals"] = {g.wire: len(p) for g, p in passing.items() if p is not None}
         return clean_dict(res)
 
 

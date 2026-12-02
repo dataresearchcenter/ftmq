@@ -354,6 +354,14 @@ def test_order_and_slice():
     with pytest.raises(QueryError):
         Query()[1:1:1]
 
+    # the `limit` / `offset` params are plain counts
+    assert Query.from_params({"limit": ["5"], "offset": ["10"]}) == Query()[10:15]
+    assert Query.from_params({"limit": [""], "offset": [""]}) == Query()
+    for key in ("limit", "offset"):
+        for value in ("-1", "x", "1.5", "²", "9" * 20):
+            with pytest.raises(QueryError):
+                Query.from_params({key: [value]})
+
 
 def test_hash_and_eq():
     # 3+ nodes exercise the associativity flattening in to_dict
@@ -485,9 +493,121 @@ def test_facet_size():
         q.facet_size(P("date"), 5)
     with pytest.raises(QueryError):
         q.facet_size(P("beneficiary"), 0)
-    for values in (["x"], ["1", "2"]):
+    with pytest.raises(QueryError):  # outside sql's bigint
+        q.facet_size(P("beneficiary"), 10**15)
+    for values in (["x"], ["1", "2"], ["²"], ["9" * 16], [""]):
         with pytest.raises(QueryError):
             Query.from_params({"facet": ["year"], "facet_size:year": values})
+
+
+def test_facet_filter():
+    # `facet_filter=<func>:<field>:<op>:<value>`, repeatable and ANDed
+    q = Query().aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    q = q.facet_filter(sum=P("amountEur"), gte=1_000_000, lt=2500.5)
+    wires = [
+        "sum:properties.amountEur:gte:1000000",
+        "sum:properties.amountEur:lt:2500.5",
+    ]
+    assert q.to_params()["facet_filter"] == wires
+    assert q.to_dict()["facet_filter"] == wires
+    assert Query.from_string(q.to_string()) == q
+    assert Query.from_dict(q.to_dict()) == q
+    # chained calls accumulate, a repeated bound is kept once
+    chained = q.facet_filter(sum=P("amountEur"), gte="1000000")
+    assert chained == q
+    counted = q.aggregate(A(count=M("id"), by=P("beneficiary")))
+    counted = counted.facet_filter(count=M("id"), gt=5)
+    assert len(counted.facet_filters) == 3
+    assert Query.from_string(counted.to_string()) == counted
+    # a float is spelled as in javascript: a whole number as an int, no exponent
+    for bound, wire in ((10.0, "10"), (0.00005, "0.00005"), (1.5e-07, "0.00000015")):
+        spelled = q.facet_filter(sum=P("amountEur"), gt=bound).facet_filters[0]
+        assert spelled.value == wire
+    # chaining keeps it, rql drops it
+    assert q.where(M(schema="Payment"))[:10].facet_filters == q.facet_filters
+    assert "facet" not in q.to_rql()
+
+    with pytest.raises(QueryError):  # not a grouped aggregation of the query
+        Query().facet_filter(sum=P("amountEur"), gte=1)
+    with pytest.raises(QueryError):
+        Query().aggregate(A(sum=P("amountEur"))).facet_filter(sum=P("amountEur"), gte=1)
+    with pytest.raises(QueryError):
+        q.facet_filter(avg=P("amountEur"), gte=1)
+    with pytest.raises(QueryError):  # one func, at least one bound
+        q.facet_filter(sum=P("amountEur"), max=P("amountEur"), gte=1)
+    with pytest.raises(QueryError):
+        q.facet_filter(sum=P("amountEur"))
+    with pytest.raises(QueryError):  # not a number
+        Query().aggregate(A(max=P("date"), by=P("beneficiary"))).facet_filter(
+            max=P("date"), gte=2020
+        )
+    # not a plain decimal, or outside sql's bigint
+    for bound in (
+        "1e6",
+        "abc",
+        "",
+        True,
+        "١٢٣",
+        float("inf"),
+        1e20,
+        10**18,
+        "9" * 5000,
+    ):
+        with pytest.raises(QueryError):
+            q.facet_filter(sum=P("amountEur"), gte=bound)
+    assert q.facet_filter(sum=P("amountEur"), gte=10**18 - 1).facet_filters
+    params = q.to_params()
+    for wire in (
+        "sum:properties.amountEur:eq:1",
+        "sum:properties.amountEur:1",
+        "sum:properties.amountEur:gte:1:2",
+    ):
+        with pytest.raises(QueryError):
+            Query.from_params({**params, "facet_filter": [wire]})
+
+
+def test_facet_offset():
+    q = Query().aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    assert q.get_facet_offset(P("beneficiary")) == 0
+    q = q.facet_offset(P("beneficiary"), 50)
+    assert q.get_facet_offset(P("beneficiary")) == 50
+    assert q.to_params()["facet_offset:properties.beneficiary"] == ["50"]
+    assert q.to_dict()["facet_offset"] == {"properties.beneficiary": 50}
+    assert Query.from_string(q.to_string()) == q
+    assert Query.from_dict(q.to_dict()) == q
+    # zero is the default and is dropped
+    first = q.facet_offset(P("beneficiary"), 0)
+    assert first.facet_offsets == {}
+    assert "facet_offset:properties.beneficiary" not in first.to_params()
+    assert (
+        Query.from_params(
+            {**first.to_params(), "facet_offset:properties.beneficiary": ["0"]}
+        )
+        == first
+    )
+    # only a facet of the query, and a non-negative int
+    with pytest.raises(QueryError):
+        q.facet_offset(P("date"), 5)
+    for offset in (-1, 10**15, True):
+        with pytest.raises(QueryError):
+            q.facet_offset(P("beneficiary"), offset)
+    for values in (["x"], ["-1"], ["1", "2"], ["²"], ["9" * 20]):
+        with pytest.raises(QueryError):
+            Query.from_params({"facet": ["year"], "facet_offset:year": values})
+
+
+def test_facet_params_deferred_check():
+    # a facet param may refer to aggregations that are merged in afterwards
+    wire = "facet_filter=sum:properties.amountEur:gte:1&facet_sort=sum:properties.amountEur"
+    wire += "&facet_size:properties.beneficiary=5&facet_offset:properties.beneficiary=5"
+    with pytest.raises(QueryError):
+        Query.from_string(wire)
+    q = Query.from_string(wire, check_facets=False)
+    with pytest.raises(QueryError):  # any change checks them
+        q.where(M(schema="Payment"))
+    merged = q.aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    assert Query.from_string(merged.to_string()) == merged
+    assert merged.get_facet_offset(P("beneficiary")) == 5
 
 
 def test_rql():

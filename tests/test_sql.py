@@ -921,3 +921,39 @@ def test_sql_entity_id_source():
     assert "coref.canonical_id = 'c1'" in _literal(sql.canonical_ids)
     grouped = _literal(sql.grouped_aggregations(M("canonical_id")))
     assert "coref.canonical_id AS gval" in grouped
+
+
+def test_sql_facet_filter():
+    q = Query().where(M(schema="Payment"))
+    q = q.aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    # no filter: no HAVING, no total
+    assert "HAVING" not in _literal(q.sql.grouped_aggregations(P("beneficiary")))
+    assert q.sql.grouped_total(P("beneficiary")) is None
+
+    # a range is one HAVING on the metric, also without a limit
+    ranged = q.facet_filter(sum=P("amountEur"), gte=1000000, lt=2500.5)
+    res = " ".join(_literal(ranged.sql.grouped_aggregations(P("beneficiary"))).split())
+    assert res.count("HAVING") == 1
+    assert f"HAVING sum({NUMERIC}) >= 1000000 AND sum({NUMERIC}) < 2500.5" in res
+    # every union branch reads the restricted pairs
+    counted = ranged.aggregate(A(count=M("id"), by=P("beneficiary")))
+    res = _literal(counted.sql.grouped_aggregations(P("beneficiary")))
+    assert res.count("UNION") == 1 and res.count("HAVING") == 2
+
+    # the total counts the passing group values, over the statement table
+    total = " ".join(_literal(ranged.sql.grouped_total(P("beneficiary"))).split())
+    assert total.startswith(
+        "SELECT count(DISTINCT test_table.value) AS count_1 FROM test_table WHERE"
+    )
+    assert "HAVING" in total
+    # a facet the filter doesn't apply to
+    by_year = ranged.aggregate(A(count=M("id"), by=Year()))
+    assert by_year.sql.grouped_total(Year()) is None
+    assert "HAVING" not in _literal(by_year.sql.grouped_aggregations(Year()))
+
+    # a page of the ranked groups
+    paged = ranged.order_facets(sum=P("amountEur")).facet_offset(P("beneficiary"), 10)
+    res = _literal(paged.sql.grouped_aggregations(P("beneficiary"), limit=5, offset=10))
+    assert "LIMIT 5 OFFSET 10" in res
+    res = _literal(paged.sql.grouped_aggregations(P("beneficiary"), limit=5))
+    assert "LIMIT 5" in res and "OFFSET" not in res

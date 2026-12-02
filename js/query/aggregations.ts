@@ -140,3 +140,78 @@ export class FacetOrder {
 export type FacetSortSpec = { ascending?: boolean } & Partial<
   Record<AggFunc, Ref>
 >;
+
+export type FacetFilterOp = "gt" | "gte" | "lt" | "lte";
+export const FACET_FILTER_OPS: FacetFilterOp[] = ["gt", "gte", "lt", "lte"];
+// a facet filter's bound: a plain decimal, spelled the same in python and js,
+// its integer part inside sql's bigint
+const THRESHOLD = /^-?[0-9]{1,18}(\.[0-9]+)?$/;
+
+/** A number without the exponent javascript spells a small one with. */
+function plainDecimal(value: number): string {
+  const [mantissa, exponent] = String(value).split("e-");
+  if (exponent === undefined) return mantissa;
+  const digits = mantissa.replace(/[-.]/g, "");
+  return `${value < 0 ? "-" : ""}0.${"0".repeat(Number(exponent) - 1)}${digits}`;
+}
+
+/** Keeps the facet buckets whose grouped metric passes a bound: `<func>:<field>:<op>:<value>`. */
+export class FacetFilter {
+  readonly func: AggFunc;
+  readonly ref: Ref;
+  readonly op: FacetFilterOp;
+  readonly value: string;
+
+  constructor(
+    func: AggFunc,
+    ref: Ref,
+    op: FacetFilterOp,
+    value: number | string,
+  ) {
+    if (!AGG_FUNCS.has(func)) {
+      throw new QueryError(`Invalid aggregation function: \`${func}\``);
+    }
+    if (!FACET_FILTER_OPS.includes(op)) {
+      throw new QueryError(
+        `Invalid facet filter comparator: \`${op}\` - one of (${FACET_FILTER_OPS.join(", ")})`,
+      );
+    }
+    const bound =
+      typeof value === "number" ? plainDecimal(value) : String(value);
+    if (!THRESHOLD.test(bound)) {
+      throw new QueryError(
+        `Invalid facet filter bound: \`${value}\` - not a plain decimal of at most 18 integer digits`,
+      );
+    }
+    this.func = func;
+    this.ref = ref;
+    this.op = op;
+    this.value = bound;
+  }
+
+  /** E.g. `sum:properties.amountEur:gte:1000000`. */
+  get wire(): string {
+    return `${this.func}:${this.ref.wire}:${this.op}:${this.value}`;
+  }
+
+  /** Parse the wire spelling. */
+  static fromWire(value: string): FacetFilter {
+    const parts = value.split(":");
+    if (parts.length !== 4) {
+      throw new QueryError(
+        `Invalid facet filter: \`${value}\` - expected \`<func>:<field>:<op>:<value>\``,
+      );
+    }
+    const [func, field, op, bound] = parts;
+    return new FacetFilter(
+      func as AggFunc,
+      refFromWire(field),
+      op as FacetFilterOp,
+      bound,
+    );
+  }
+}
+
+/** `facetFilter` input: one `func: ref` pair and at least one bound. */
+export type FacetFilterSpec = Partial<Record<FacetFilterOp, number | string>> &
+  Partial<Record<AggFunc, Ref>>;

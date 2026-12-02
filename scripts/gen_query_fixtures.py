@@ -96,6 +96,18 @@ CASES: dict[str, Query] = {
     "facet_sort_asc": Query()
     .aggregate(A(count=M("id"), by=Year()))
     .order_facets(count=M("id"), ascending=True),
+    # `facet_filter` / `facet_offset` have no rql operator either
+    "facet_filter": Query()
+    .where(M(schema="Payment"), M(dataset="eu_fts_amif"))
+    .aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    .order_facets(sum=P("amountEur"))
+    .facet_filter(sum=P("amountEur"), gte=1000000)
+    .facet_size(P("beneficiary"), 50)
+    .facet_offset(P("beneficiary"), 100)[:0],
+    "facet_filter_range": Query()
+    .aggregate(A(sum=P("amountEur"), count=M("id"), by=Year()))
+    .facet_filter(sum=P("amountEur"), gt=-10.5, lte=2500000.25)
+    .facet_filter(count=M("id"), gte=3),
     "select_with_agg_and_slice": Query()
     .where(M(schema="Payment"))
     .aggregate(A(sum=P("amountEur"), by=P("beneficiary")))

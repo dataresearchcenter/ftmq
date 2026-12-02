@@ -80,8 +80,9 @@ def cli_q(
     query.
     """
     with ErrorHandler():
-        # each string is a whole query (aggregations, select, sort, slice), later wins
-        parsed = [Query.from_string(value) for value in query or ()]
+        # each string is a whole query (aggregations, select, sort, slice), later
+        # wins; a facet param may refer to the aggregations of another string
+        parsed = [Query.from_string(value, check_facets=False) for value in query or ()]
         parsed += [Query.from_rql(value) for value in rql or ()]
         q = Query(
             aggregations={a for sub in parsed for a in sub.aggregations},
@@ -92,6 +93,10 @@ def cli_q(
                 (sub.facet_sort for sub in reversed(parsed) if sub.facet_sort), None
             ),
             facet_sizes={r: n for sub in parsed for r, n in sub.facet_sizes.items()},
+            facet_filters={f for sub in parsed for f in sub.facet_filters},
+            facet_offsets={
+                r: n for sub in parsed for r, n in sub.facet_offsets.items()
+            },
         )
         # several query strings AND together
         for sub in parsed:

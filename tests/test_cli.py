@@ -441,6 +441,26 @@ def test_cli_aggregation(fixtures_path: Path, tmp_path: Path):
     result = runner.invoke(cli, ["-i", store_uri, "-q", agg_limit])
     assert orjson.loads(result.output) == {"count": {"id": 290}}
 
+    # a facet filter and offset are kept, from a file and from a store
+    filtered = "metric:count=id&facet=properties.country&facet_filter=count:id:gt:3"
+    for uri in (in_uri, store_uri):
+        result = runner.invoke(cli, ["-i", uri, "-q", filtered])
+        assert result.exit_code == 0
+        res = orjson.loads(result.output)
+        assert list(res["groups"]["properties.country"]["count"]["id"]) == ["de"]
+        assert res["totals"] == {"properties.country": 1}
+        paged = f"{filtered}&facet_offset:properties.country=1"
+        result = runner.invoke(cli, ["-i", uri, "-q", paged])
+        assert "groups" not in orjson.loads(result.output)
+        # a facet param may refer to the aggregation of another query string
+        split = ["-q", "facet_filter=count:id:gt:3"]
+        split += ["--rql", "aggregate(properties.country,count(id))"]
+        result = runner.invoke(cli, ["-i", uri, *split])
+        assert result.exit_code == 0
+        assert orjson.loads(result.output) == res
+    result = runner.invoke(cli, ["-i", in_uri, "-q", "facet_filter=count:id:gt:3"])
+    assert result.exit_code == 1
+
     # ... while a query without an aggregation still writes entities
     result = runner.invoke(cli, ["-i", in_uri, "-q", "filter:schema=Payment"])
     assert result.exit_code == 0
