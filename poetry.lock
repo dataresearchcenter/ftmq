@@ -3363,13 +3363,13 @@ completion = ["shtab (>=1.11)"]
 
 [[package]]
 name = "nomenklatura"
-version = "4.18.0"
+version = "4.18.1"
 description = "Make record linkages in followthemoney data."
 optional = false
 python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "nomenklatura-4.18.0-py3-none-any.whl", hash = "sha256:8e72e57084a0125d499c896b6f08fd0d4a813f516303a48596bfeda45612f55a"},
+    {file = "nomenklatura-4.18.1-py3-none-any.whl", hash = "sha256:d8ecdbef9777fed0a7759876065344f7d830fb2c07257f6eb92f28899140992b"},
 ]
 
 [package.dependencies]
@@ -6287,4 +6287,4 @@ sql = ["sqlalchemy"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "f56efbdd1380ad8555f23ce0331aa3cbabbe8b237a5eee70c5b2e4325f7bb7b7"
+content-hash = "21bd5e2df336131d5522a348c587fdaa08f6fa2b747c4c769c19ef8242346fb3"
