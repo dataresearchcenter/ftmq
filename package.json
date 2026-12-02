@@ -27,8 +27,8 @@
   },
   "homepage": "https://github.com/dataresearchcenter/ftmq#readme",
   "devDependencies": {
-    "@trivago/prettier-plugin-sort-imports": "^6.0.2",
-    "@types/node": "^26.6.6",
+    "@trivago/prettier-plugin-sort-imports": "^6.0.3",
+    "@types/node": "^26.6.11",
     "prettier": "^3.10.1",
     "typescript": "^7.0.2"
   },
