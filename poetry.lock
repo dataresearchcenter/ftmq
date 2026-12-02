@@ -5057,48 +5057,48 @@ jupyter = ["ipywidgets (>=7.5.1,<9)"]
 
 [[package]]
 name = "rigour"
-version = "2.6.2"
+version = "2.6.3"
 description = "Financial crime domain data validation and normalization library."
 optional = false
 python-versions = ">=3.10"
 groups = ["main", "dev"]
 files = [
-    {file = "rigour-2.6.2-cp310-cp310-macosx_10_12_x86_64.whl", hash = "sha256:b080c881589d2933f67aa9846c689c080567bfc448239e85b1e27b3d51f7932d"},
-    {file = "rigour-2.6.2-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:cc18db9b27e26be218d402ff770da8e7a4dc0113c22eb98f862b9a19b99edc36"},
-    {file = "rigour-2.6.2-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ae182fce6a462bc095adda4429530af41a4de3dea9bc4181fcf92fcb5b585515"},
-    {file = "rigour-2.6.2-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c0cb968f514680842ac9a97bf40ad8e1208fd59fc52983ec3c89fb8df9ef055b"},
-    {file = "rigour-2.6.2-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:4baf3001a9d790557597358ad0e8f0cde45abb2a493e7f2bedb359e8168cdb7c"},
-    {file = "rigour-2.6.2-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:9d691cb81cf82b195a810d368bbb2e9332233f6f500e2a8164a3b77087cf6a9a"},
-    {file = "rigour-2.6.2-cp310-cp310-win_amd64.whl", hash = "sha256:41171c53831aed5b12dba3a01518cc2d15c450e906990298248b01386bdb2cc2"},
-    {file = "rigour-2.6.2-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:a1295fa78b104c834c222dd77f3e7e5c1b3f173cb4702796333c900542bec1a6"},
-    {file = "rigour-2.6.2-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:78653640a56fb25ab3ab8f6f9843f70a49aae3bde58b7fc5ba31537990eeb74d"},
-    {file = "rigour-2.6.2-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7fd7554891ef8d6f4f268cb28b6cc1d6b78565bfb0997dbf93eb3a590d679064"},
-    {file = "rigour-2.6.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d67da55e6f9994faf4e6bb5bed4fd169462f4ef5db46eabcd09d99c8eb9bb1d7"},
-    {file = "rigour-2.6.2-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:f448a806a88f19ec6d36e0da65b8fbf3e29e69fcf7d2fdc4f882a6d218dc7626"},
-    {file = "rigour-2.6.2-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:2e8cb88b86f2f03927368beaae4090c09a11ba1c99266dffc91db1e1ba2c2617"},
-    {file = "rigour-2.6.2-cp311-cp311-win_amd64.whl", hash = "sha256:c279c62945aa0ca17176fed90cb59fa77037f007fdb7bf291ab59458d57e694d"},
-    {file = "rigour-2.6.2-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:b8603bb38168e19999187802aec77bb246da90779b226de3613855c0c784ffbd"},
-    {file = "rigour-2.6.2-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:8a27ddca51a9261baf40cb0f199a2df5000f5f16460b3b8d360d65dc617c79cb"},
-    {file = "rigour-2.6.2-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a452493b788f6821b5e02fd572c548db1952c47c046aaba5b378d6f17b054111"},
-    {file = "rigour-2.6.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:a6b32163e028239071c0bc14a0ef735d28ee40ed61f8c9d69c2e8badf9f82b91"},
-    {file = "rigour-2.6.2-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:4d35a237a5a739576f267b3a5d35c75e93fb3ee63ea91a15f08bad8e4bfe1092"},
-    {file = "rigour-2.6.2-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:f656a3bbd8a0c8b0ea1ab90efe3200760f30af5c01635d9dd99fb7ccc7ff9274"},
-    {file = "rigour-2.6.2-cp312-cp312-win_amd64.whl", hash = "sha256:4dd761f1b38ba1aae7856654d97687c55b10eea57fa627b24f1598fad7713e6d"},
-    {file = "rigour-2.6.2-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:ca5ede5656086e795d0265874de20c576f3b7bfe2e0af9babb63bf602164648e"},
-    {file = "rigour-2.6.2-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:865f4e35b6cc0aca195d27d398aa0825e98f7b88cabf84d72def7f2fc0255592"},
-    {file = "rigour-2.6.2-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:75112a06bc3c93382ccd9fb36a4f040d9f6e571a8ac4b7a2a74ac903111fbb19"},
-    {file = "rigour-2.6.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:63700831dc774236902ac40012d04ed6a22c0a54d3897f4d3447efad461078bc"},
-    {file = "rigour-2.6.2-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:c36721416526958d32733c948e09d58d4975983897c7f2f6ea3b1f420d8de159"},
-    {file = "rigour-2.6.2-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:a21d042a21c42210bf1c56af549111a59c639d28ea6d864e452aa589e3e724ee"},
-    {file = "rigour-2.6.2-cp313-cp313-win_amd64.whl", hash = "sha256:b17e8d5602ee31d02a883f488d916df8f52205a11687f687b99d19ce417c4722"},
-    {file = "rigour-2.6.2-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:0703d354a15a20dfa29006378fbdfff2e87ea99298f78d82b49a8d9005a5a973"},
-    {file = "rigour-2.6.2-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:6093327f483e72290f51b4580c0f4804d9e9217d1692640b03ce3c7d7e043b90"},
-    {file = "rigour-2.6.2-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e08215ea2866e1ed7296ec8fbdafe0cbbe2fbb88e7aeefe232f89b9aad640ec2"},
-    {file = "rigour-2.6.2-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:fef328993e8db0e8ea5cd6960ac3b3ed5db1abf1f5b87668637eddaa0d5aaaf9"},
-    {file = "rigour-2.6.2-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:065f7f0074e1a7c3ed33986467140a2d9491a37a830f2c2a6ec3ebbba3285274"},
-    {file = "rigour-2.6.2-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:7d32dccc6e1acdaee68eea6ff394ec5bf00fe57a56a3af1208e5749182e0df71"},
-    {file = "rigour-2.6.2-cp314-cp314-win_amd64.whl", hash = "sha256:a11359b8891660b8ff8bdaebc9b6f24f9011f320dab8856a2067eb6d56f9764a"},
-    {file = "rigour-2.6.2.tar.gz", hash = "sha256:667c9db840d81fde0776b6d0db7b02e4530a73c11e305c7117c2999b2068a4e0"},
+    {file = "rigour-2.6.3-cp310-cp310-macosx_10_12_x86_64.whl", hash = "sha256:8072ffdf38276640869feb00ad5f65c85a3096c3bd28de5022566eaabda4d3a7"},
+    {file = "rigour-2.6.3-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:5423b0bc70b04c577c3bd362c1ec7ad755e562b8458eb334e1dc4023f37fef39"},
+    {file = "rigour-2.6.3-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9e7f574d4f1f112b95b2a18419367a79a20c0f6116cdf8a9c9c0a1ecf9153be6"},
+    {file = "rigour-2.6.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ab7be9fc0210bb49421de582135b421f0267704b7cbd0c2b31ffacf86d82964f"},
+    {file = "rigour-2.6.3-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:9a30f7f47b8ed9f49113884fd630df9a1328cae0d274bd8c8d907b737b22f93f"},
+    {file = "rigour-2.6.3-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:d7be7757e2186a246caf9e6ba466875be6db1fbc7c1d12c725d56ad5a08909e6"},
+    {file = "rigour-2.6.3-cp310-cp310-win_amd64.whl", hash = "sha256:571bc537d33c03f879a4e7b4ef2f08eb643936211d7ec86f401d823724af317b"},
+    {file = "rigour-2.6.3-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:20426a13d208cdc1cac08fa32aa15c4316cf05f534cfd13270d0e7c51ffcb429"},
+    {file = "rigour-2.6.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:25d75336fd9b8089618c525627d69a36f2ef908adc2f4920492fe177aadac032"},
+    {file = "rigour-2.6.3-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:601763780633cf25be7f2365d74095417b525e1122699beea083b87dff9f64ef"},
+    {file = "rigour-2.6.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d987b7bb089fcc4e0256e830311d97cebb8329bd47e4673d1199a0cb3e4ddc0f"},
+    {file = "rigour-2.6.3-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:8e18ca78ac74c3e8643d9dedb22801ac1b282c4b49cc008b81a1fa87d15cd520"},
+    {file = "rigour-2.6.3-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:cb0448883089eea29811267ab0762315c2c009d3ee32ddeb2f4fe1820e3678b3"},
+    {file = "rigour-2.6.3-cp311-cp311-win_amd64.whl", hash = "sha256:31f08dff93793572b668f3798d5f9c5613d9cf623032ce3411220a81f76edd0a"},
+    {file = "rigour-2.6.3-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:b0d450875a30f905b727e1af7eb1a2bc913e235ec18f8957f441d74ff2e80afa"},
+    {file = "rigour-2.6.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:3aee7d28fedabd70d2a02c7abf3559e81f41542f15fbbe3fdb5ee71cbc420227"},
+    {file = "rigour-2.6.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:491652d50062915e39e7868e367dc56f4004412264ab9ef3ab80043233d2c4a8"},
+    {file = "rigour-2.6.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:11d8a8d264002d49a0a784ba5abb2cb69cd5e079837f5bd097609f24468b7813"},
+    {file = "rigour-2.6.3-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:22cc6b63ce21b20f0da24e160057ff95159ea943acc968c160a5c6923a39891e"},
+    {file = "rigour-2.6.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:504d971234419fa9e1d3c378005e3ed8b3ce09e878282c51d61cf71e3cc1e5bb"},
+    {file = "rigour-2.6.3-cp312-cp312-win_amd64.whl", hash = "sha256:4a3f1b16d3004cf9e01f5bf88f1469159131cd8acc02a3702bcdee22bac8efe8"},
+    {file = "rigour-2.6.3-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:5509f719282b292295f0c52035b55ff02cf4ff5d8c60c9523b4addb3bf5491d9"},
+    {file = "rigour-2.6.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:18c44c76e9c3e4340f4df05a519f150d84ff5d9326d0dce53f5b63a4b107f250"},
+    {file = "rigour-2.6.3-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:61a4ac1736dd9d0551aa34ca2aa6e8f93d007dc968267b91ff5f9aaba4bd5443"},
+    {file = "rigour-2.6.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5bf8f9fad84d012c02cf5eaa984baa4bf27eeb813031616c231759f87f415d67"},
+    {file = "rigour-2.6.3-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:763d7ae270fbc4b029c35c9b2f7be8ad1ca70492b184a9552cd4016f07bf0ba9"},
+    {file = "rigour-2.6.3-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:c27d6b134de00c3754ba2b1c8f49584264ee874e94e6aef62130d7a5bb2cac3b"},
+    {file = "rigour-2.6.3-cp313-cp313-win_amd64.whl", hash = "sha256:5863aaa9eb58a82c9fa4225b37c27c3275a44e9973ffebc2b6848a1b145a9d72"},
+    {file = "rigour-2.6.3-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:6cf43e3a154e889aec9bbc591fb80ab4870b3796eb2d8b24d4dc416239e1806f"},
+    {file = "rigour-2.6.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:ab56523030e91cda7c4c055507cf59e5451c74e6b69379b59272bcf0695f44fb"},
+    {file = "rigour-2.6.3-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ff21a3353a1ec21425ee8e4e45ca7a359c35f0e106712db49eddeed9d92b334f"},
+    {file = "rigour-2.6.3-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7afa6c90e911ccaa006cd6ef54f89821375ddddb520c27a5212fbbe9118212ef"},
+    {file = "rigour-2.6.3-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:847babd034e0d0ed0c389d352a8fe731a04e3ba6eb377d4ce93f2f8d678d7abb"},
+    {file = "rigour-2.6.3-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:06f4900d71e03a2517e953f53fcbeab8149cb1c74676cd5bcaa37fdee08c3ec8"},
+    {file = "rigour-2.6.3-cp314-cp314-win_amd64.whl", hash = "sha256:4102197f144ab9dc5ff49c278f18623d2d0c051b2b1daf5756350f532ec72857"},
+    {file = "rigour-2.6.3.tar.gz", hash = "sha256:7ead3dfe9051bd581b7cb96fc7aa3bb0417a81a6106bdd1ae5b464ffa581db1b"},
 ]
 
 [package.dependencies]
@@ -6287,4 +6287,4 @@ sql = ["sqlalchemy"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "51422779d7594ff3e9dc22dd2c11b0af6386d50f467f1db02ae56677fe3b4ff1"
+content-hash = "dfa03f9efeba850d2bff9ad5b8d7cb0a817b669cec43fe3c868e6bcb675cfd26"
