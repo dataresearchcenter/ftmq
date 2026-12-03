@@ -5,6 +5,9 @@ from anystore.logging import configure_logging
 from followthemoney import Statement, StatementEntity, ValueEntity
 from followthemoney.dataset.dataset import DatasetModel
 from followthemoney.statement import read_statements, write_statements
+from nomenklatura.db import Session, get_engine
+from nomenklatura.judgement import Judgement
+from nomenklatura.resolver import Resolver
 from typer.testing import CliRunner
 
 from ftmq.cli import cli
@@ -14,7 +17,10 @@ from ftmq.io import (
     smart_write_proxies,
 )
 from ftmq.model.dataset import Catalog
+from ftmq.network import Network, edge_slots
 from ftmq.query import P, Query
+from ftmq.store import get_store
+from ftmq.store.base import get_linker
 
 runner = CliRunner()
 
@@ -204,6 +210,54 @@ def test_cli_store_roundtrip(fixtures_path: Path, tmp_path: Path):
     result = runner.invoke(cli, ["-i", ds_uri, "-d", "my_dataset"])
     assert result.exit_code == 0
     assert len(_get_lines(result.output)) == 1
+
+
+def test_cli_network_build(fixtures_path: Path, tmp_path: Path):
+    store_uri = f"sqlite:///{tmp_path}/network.db"
+    result = runner.invoke(
+        cli, ["-i", str(fixtures_path / "donations.ijson"), "-o", store_uri]
+    )
+    assert result.exit_code == 0
+
+    out = tmp_path / "network"
+    result = runner.invoke(cli, ["network", "build", "-i", store_uri, "-o", str(out)])
+    assert result.exit_code == 0
+    network = Network.load(out)
+    assert network.slot_names == ["Payment:beneficiary", "Payment:payer"]
+    assert len(network.things) == 95
+    assert len(network.intervals) == 290
+
+
+def test_cli_network_build_resolver(tmp_path: Path):
+    # a1 and a2 are merged: the references to them are one thing
+    edges = tmp_path / "resolver.ijson"
+    with Session(get_engine(f"sqlite:///{tmp_path}/resolver.db")) as session:
+        resolver = Resolver[StatementEntity](session, create=True)
+        canonical = str(resolver.decide("a1", "a2", Judgement.POSITIVE, user="test"))
+        resolver.dump(edges)
+
+    store_uri = f"sqlite:///{tmp_path}/merged.db"
+    store = get_store(store_uri, dataset="merged", linker=get_linker(edges))
+    participants = [("pp1", "a1", "p1"), ("pp2", "a2", "p2"), ("pp3", "b", "p1")]
+    participants.append(("pp4", "b", "p2"))
+    with store.writer() as writer:
+        for id_, org, project in participants:
+            props = {"participant": [org], "project": [project]}
+            data = {"id": id_, "schema": "ProjectParticipant", "properties": props}
+            writer.add_entity(make_entity(data, StatementEntity, "merged"))
+
+    def neighbors(*args: str) -> list[tuple[str, int]]:
+        out = str(tmp_path / "network")
+        result = runner.invoke(
+            cli, ["network", "build", "-i", store_uri, "-o", out, *args]
+        )
+        assert result.exit_code == 0, result.output
+        projection = Network.load(out).project(edge_slots("ProjectParticipant"))
+        return [(link.target, link.count) for link in projection.neighbors("b").results]
+
+    assert neighbors("--resolver-uri", str(edges)) == [(canonical, 2)]
+    # the store's own resolver knows nothing about the merge
+    assert neighbors() == [("a1", 1), ("a2", 1)]
 
 
 def test_cli_apply(fixtures_path: Path):

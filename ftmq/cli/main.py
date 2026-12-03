@@ -13,6 +13,7 @@ from ftmq import __version__
 from ftmq.aggregate import aggregate
 from ftmq.cli.dataset import catalog_cli, dataset_cli
 from ftmq.cli.fragments import fragments_cli
+from ftmq.cli.network import network_cli
 from ftmq.cli.statements import statements_cli
 from ftmq.cli.store import store_cli
 from ftmq.cli_util import DefaultCmdTyperGroup
@@ -149,6 +150,7 @@ cli.add_typer(store_cli, name="store")
 cli.add_typer(search_cli, name="search")
 cli.add_typer(fragments_cli, name="fragments")
 cli.add_typer(statements_cli, name="statements")
+cli.add_typer(network_cli, name="network")
 
 
 @cli.command("aggregate")

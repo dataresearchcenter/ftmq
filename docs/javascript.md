@@ -134,6 +134,9 @@ Queries parse across languages. `toParams` / `toString` are byte-identical to Py
 | `getEntities(query?, retrieve?)` | `/entities` |
 | `getEntitiesAll(query?, retrieve?)` | `/entities` (paginated) |
 | `autocomplete(q)` | `/autocomplete` |
+| `getNeighbors(id, query?, params?)` | `/network/neighbors/{id}` |
+| `getPairs(query?, params?)` | `/network/pairs` |
+| `getEgoNetwork(id, query?, params?)` | `/network/ego/{id}` |
 
 `retrieve` holds the non-query params: the flags `{ nested, featured, dehydrate, dehydrate_nested, stats }` and an optional full-text search term `q`. Without an api key, `limit` is capped to the public maximum.
 
@@ -152,6 +155,19 @@ const all = await api.getEntitiesAll(new Query().where(M({ schema: "Company" }))
 // full-text search: pass `q` alongside the query
 const hits = await api.getEntities(new Query().where(G({ countries: "de" })), { q: "jane doe" });
 const { candidates } = await api.autocomplete("jan");
+```
+
+The [network](./api.md#networks) methods take the query that selects the intervals and `params` with the two slots `via` and, for the ego network, its `size`:
+
+```ts
+const query = Query.fromString("filter:schema=ProjectParticipant&exclude:properties.role=Responsible department");
+const via = ["ProjectParticipant:participant", "ProjectParticipant:project"] as const;
+
+const neighbors = await api.getNeighbors("org-a", query.slice(0, 10), { via });
+neighbors.results; // INetworkLink[]: { source, target, count, shared }
+neighbors.entities; // the linked entities by id; a dangling reference has none
+const pairs = await api.getPairs(query, { via });
+const ego = await api.getEgoNetwork("org-a", query, { via, size: 25 });
 ```
 
 ## Working with results

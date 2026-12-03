@@ -66,3 +66,36 @@ export interface IAutocompleteItem {
 export interface IAutocompleteResult {
   readonly candidates: IAutocompleteItem[];
 }
+
+/** Params of the `/network` endpoints, besides the query that filters the intervals. */
+export interface INetworkParams {
+  /** two slots `<schema>:<property>`: link the entities of the first by the entities of the second they share */
+  readonly via?: readonly [string, string];
+  /** ego network: the number of neighbors */
+  readonly size?: number;
+}
+
+/** Two entities, the number of entities they share and the first of their ids. */
+export interface INetworkLink {
+  readonly source: string;
+  readonly target: string;
+  readonly count: number;
+  readonly shared: string[];
+}
+
+/**
+ * Network links, with the (dehydrated) entities they connect by id. A link to
+ * an id the store has no entity for has no entry in `entities`.
+ */
+export interface INetworkResult {
+  readonly via: [string, string];
+  readonly results: INetworkLink[];
+  readonly entities: Partial<Record<string, IEntityDatum>>;
+}
+
+/** A page of network links. */
+export interface INetworkPage extends INetworkResult {
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}

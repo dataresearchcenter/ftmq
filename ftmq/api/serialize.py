@@ -9,6 +9,7 @@ from fastapi import Request
 from pydantic import BaseModel, Field
 
 from ftmq.model import DatasetStats, EntityModel
+from ftmq.network import Link
 from ftmq.query import Query, QueryError
 from ftmq.query.aggregations import AggregatorResult, groupers, make_agg
 from ftmq.query.refs import IdRef
@@ -181,3 +182,23 @@ class EntitiesResponse(BaseModel):
 
 class AutocompleteResponse(BaseModel):
     candidates: list[AutocompleteResult]
+
+
+class NetworkResponse(BaseModel):
+    """Network links, with the (dehydrated) entities they connect by id.
+
+    A link to an id the store has no entity for (a dangling reference) has no
+    entry in `entities`.
+    """
+
+    via: list[str]
+    results: list[Link] = []
+    entities: dict[str, EntityResponse] = {}
+
+
+class NetworkPage(NetworkResponse):
+    """A page of network links."""
+
+    total: int = 0
+    limit: int = 0
+    offset: int = 0

@@ -153,3 +153,13 @@ ftmq statements read -i sqlite:///followthemoney.store -d my_dataset -o statemen
 Use `csv` or `json` when a resolver is involved: `pack` has no `canonical_id` column and reads merged statements back as their referents (a warning is logged).
 
 The [delta lake store](./stores.md) appends instead of upserting, so loading into it adds rows, and a dump does not carry its `fragment` column.
+
+## Network
+
+`ftmq network build` writes the [network](./network.md) of a store's Interval entities into a directory (a local path or any anystore uri), for the api to load (`FTMQ_API_NETWORK_URI`):
+
+```bash
+ftmq network build -i lake+./data -o ./network
+```
+
+Entity references are resolved through the store's own resolver. Pass `--resolver-uri` (a sql database or an edge dump) to use another one, the same the api is given as `FTMQ_API_RESOLVER_URI`.

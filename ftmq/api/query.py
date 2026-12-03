@@ -2,13 +2,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi import Query as QueryField
-from fastapi import Request
 
 from ftmq.api.settings import settings
 from ftmq.api.store import get_catalog
-from ftmq.query import Query
+from ftmq.query import Query, QueryError
 
 
 @dataclass(frozen=True)
@@ -51,9 +50,14 @@ def build_query(request: Request, authenticated: bool | None = False) -> Query:
 
     Raises:
         HTTPException: 422 for a dataset not in the catalog.
-        QueryError: For an invalid field, value or RQL string.
+        QueryError: For an invalid field, value, page or RQL string.
     """
     params = params_from_request(request)
+    for key in ("limit", "offset"):
+        for value in params.get(key, []):
+            # a negative page would slice from the end, past the public limit
+            if value and not value.isdecimal():
+                raise QueryError(f"Invalid {key}: `{value}`")
     q = Query.from_params(params)
     rql = params.get("rql")
     if rql:

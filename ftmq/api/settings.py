@@ -17,6 +17,11 @@ statement store: fetch, filter, aggregate and search entities.
   `q=<term>` runs a full-text search
 * `/entities/{entity_id}`: a single entity, optionally with adjacent entities
 * `/autocomplete?q=<term>`: autocomplete names
+* `/network/neighbors/{entity_id}?via={slots}`: the entities that share the most
+  with an entity, e.g. organizations by shared projects
+* `/network/pairs?via={slots}`: the pairs of entities that share the most
+* `/network/ego/{entity_id}?via={slots}`: an entity, its top neighbors and the
+  links among them
 """
 
 
@@ -78,6 +83,20 @@ class Settings(BaseSettings):
 
     max_facet_size: int = 50
     """Public cap on the buckets per facet"""
+
+    network_uri: str | None = None
+    """Directory (local path or anystore uri) of a prebuilt network (`ftmq
+    network build`); unset, each worker builds it from the store on its first
+    network request"""
+
+    network_shared: int = 10
+    """Shared ids per network link"""
+
+    network_ego_size: int = 25
+    """Default and public maximum number of neighbors in an ego network"""
+
+    network_max_pairs: int = 1_000_000
+    """Maximum number of candidate pairs `/network/pairs` ranks"""
 
     info: ApiInfo = ApiInfo()
     """ReDoc page information"""

@@ -1,5 +1,5 @@
 import secrets
-from typing import Annotated
+from typing import Annotated, Any
 
 from anystore.io import smart_read
 from anystore.logging import get_logger
@@ -15,6 +15,8 @@ from ftmq.api.serialize import (
     EntitiesResponse,
     EntityResponse,
     ErrorResponse,
+    NetworkPage,
+    NetworkResponse,
 )
 from ftmq.api.settings import DEFAULT_DESCRIPTION, settings
 from ftmq.api.store import Datasets
@@ -208,3 +210,97 @@ def autocomplete(request: Request, q: str) -> AutocompleteResponse:
     Autocomplete entity names.
     """
     return views.autocomplete(request, q)
+
+
+Via = Annotated[
+    str | None,
+    Query(
+        description="Two slots `<schema>:<property>`: link the entities of the first "
+        "by the entities of the second they share. Defaults to the source and target "
+        "of a single edge `filter:schema`",
+        examples=["ProjectParticipant:participant,ProjectParticipant:project"],
+    ),
+]
+
+NETWORK_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {"model": ErrorResponse, "description": "Invalid query or slots"},
+    404: {"model": ErrorResponse, "description": "Entity not in the network"},
+}
+
+
+@app.get(
+    "/network/neighbors/{entity_id}",
+    response_model=NetworkPage,
+    responses=NETWORK_RESPONSES,
+)
+def network_neighbors(
+    request: Request,
+    entity_id: str,
+    authenticated: Annotated[bool, Depends(get_authenticated)],
+    via: Via = None,
+) -> NetworkPage:
+    """
+    The entities that share the most with an entity (its neighbors in the
+    projection over the `via` slots), e.g. the organizations that share the most
+    projects with an organization:
+
+        ?via=ProjectParticipant:participant,ProjectParticipant:project
+
+    Swap the slots for the projects that share the most participants with a
+    project. The `/entities` filters select the intervals (here the
+    ProjectParticipant entities) the links are made of:
+
+        ?filter:schema=ProjectParticipant
+        &exclude:properties.role=Responsible department&filter:dataset=my_dataset
+
+    Each link has the number of shared entities and the first of their ids
+    (`shared`); `entities` holds the linked entities. Paginated by
+    `limit` / `offset`.
+    """
+    return views.network_neighbors(request, entity_id, via, authenticated=authenticated)
+
+
+@app.get(
+    "/network/pairs",
+    response_model=NetworkPage,
+    responses=NETWORK_RESPONSES,
+)
+def network_pairs(
+    request: Request,
+    authenticated: Annotated[bool, Depends(get_authenticated)],
+    via: Via = None,
+) -> NetworkPage:
+    """
+    The pairs of entities that share the most, e.g. the organizations that most
+    often work on projects together. Same parameters as
+    `/network/neighbors/{entity_id}`; a network too dense to rank all its pairs
+    returns a 400, narrow its filter then.
+    """
+    return views.network_pairs(request, via, authenticated=authenticated)
+
+
+@app.get(
+    "/network/ego/{entity_id}",
+    response_model=NetworkResponse,
+    responses=NETWORK_RESPONSES,
+)
+def network_ego(
+    request: Request,
+    entity_id: str,
+    authenticated: Annotated[bool, Depends(get_authenticated)],
+    via: Via = None,
+    size: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            description="Number of neighbors (default and, without an api key, "
+            f"maximum: {settings.network_ego_size})",
+        ),
+    ] = None,
+) -> NetworkResponse:
+    """
+    An entity, its top `size` neighbors and every link among them, weighted by
+    the number of shared entities. Same parameters as
+    `/network/neighbors/{entity_id}`.
+    """
+    return views.network_ego(request, entity_id, via, size, authenticated=authenticated)
