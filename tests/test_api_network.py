@@ -43,6 +43,8 @@ def check_network(client):
     assert len(first["shared"]) == 5
     assert data["entities"][ALLIANZ_DE]["caption"] == "Allianz Deutschland AG"
     assert data["entities"][ALLIANZ_SE]["caption"] == "Allianz SE"
+    # dehydrated, with their own datasets
+    assert data["entities"][ALLIANZ_SE]["datasets"] == ["donations"]
     assert CDU not in data["entities"]  # shared ids are not inlined
 
     res = client.get(f"/network/neighbors/{ALLIANZ_SE}?{PAYMENTS}&offset=1&limit=1")

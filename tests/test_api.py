@@ -1,7 +1,10 @@
 from dataclasses import replace
 
 import pytest
+from anystore.model import StoreModel
+from followthemoney import StatementEntity
 
+from ftmq.query import Query
 from tests.conftest import FIXTURES_PATH
 
 pytest.importorskip("fastapi")
@@ -10,6 +13,7 @@ ADDRESS_ID = "97149caa3aef14e2be5ae6b3974c6882e7536d88"
 METALL_ID = "62ad0fe6f56dbbf6fee57ce3da76e88c437024d5"
 A29WP_ID = "eu-authorities-a29wp"
 ACER_ID = "eu-authorities-acer"
+GONE_ID = "eu-authorities-gone"
 
 
 def test_api_index(api_client):
@@ -79,6 +83,7 @@ def test_api_entities_filtered(api_client):
     assert entity["id"].startswith("eu-authorities-")
     # dehydrated: no jurisdiction property
     assert "jurisdiction" not in entity["properties"]
+    assert entity["datasets"] == ["eu_authorities"]
     # wire format: no `dataset` key
     assert "dataset" not in entity
 
@@ -158,11 +163,10 @@ def test_api_entities_nested(api_client):
     ]
     assert len(nested) > 0
     assert "id" in nested[0] and "schema" in nested[0]
+    assert nested[0]["datasets"] == ["donations"]
 
 
 def test_api_entities_nested_batched(api_client, monkeypatch):
-    from followthemoney import StatementEntity
-
     from ftmq.api.store import get_loader
 
     loader = get_loader()
@@ -196,6 +200,68 @@ def test_api_entities_nested_batched(api_client, monkeypatch):
     assert len(calls["many"][0]) == len(set(calls["many"][0]))
     # within the request scope of the `LoaderScope` middleware
     assert calls["scoped"] == [True]
+
+
+def test_api_entities_by_id(api_client, monkeypatch):
+    from ftmq.api.store import get_loader
+
+    res = api_client.get("/entities?filter:dataset=donations&limit=3")
+    ids = [r["id"] for r in res.json()["results"]]
+    url = "/entities?" + "&".join(f"filter:id={i}" for i in [*ids[::-1], "missing"])
+    # `stats` takes the sql path
+    expected = api_client.get(f"{url}&stats=true").json()
+
+    loader = get_loader()
+    loader.flush()
+    reg = loader._registry[StatementEntity]
+    fetched = []
+
+    def fetch_many(entity_ids):
+        fetched.append(entity_ids)
+        return reg.fetch_many(entity_ids)
+
+    monkeypatch.setitem(
+        loader._registry, StatementEntity, replace(reg, fetch_many=fetch_many)
+    )
+    # an id-only filter reads its page through the loader, paged as the sql
+    # path pages
+    data = api_client.get(url).json()
+    assert fetched == [ids]
+    assert data["total"] == expected["total"] == 3
+    assert [r["id"] for r in data["results"]] == ids
+    assert data["results"] == expected["results"]
+    loader.flush()
+    data = api_client.get(f"{url}&limit=1&offset=1").json()
+    # the other ids are counted, not loaded
+    assert fetched == [ids, ids[1:2]]
+    assert [r["id"] for r in data["results"]] == ids[1:2]
+    assert data["total"] == 3 and data["pages"] == 3
+
+
+def test_api_loader_store(api_client, tmp_path, monkeypatch):
+    from ftmq.api import store as api_store
+
+    # a sql cache uri has no sub-path: the loader shares the cache store
+    cache = StoreModel(uri=f"sqlite:///{tmp_path}/cache.db")
+    monkeypatch.setattr(api_store.settings, "cache", cache)
+    # uncached, the app's middleware keeps its loader
+    loader = api_store.get_loader.__wrapped__()
+    entity = loader.get(StatementEntity, ADDRESS_ID)
+    assert loader.store.exists(f"loader/StatementEntity/{ADDRESS_ID}")
+    stored = loader.get(StatementEntity, ADDRESS_ID)
+    assert stored is not entity
+    assert stored.to_dict() == entity.to_dict()
+
+
+def test_api_facets_no_matches():
+    from ftmq.api.serialize import EntitiesResponse
+
+    query = Query.from_string("filter:schema=Airplane&metric:count=id&facet=year")
+    # the in-memory aggregations of no matches are empty: the facet is kept
+    response = EntitiesResponse.from_view(None, [], query, aggregations={})
+    assert response.facets == {"year": {"values": [], "total": 0}}
+    # not computed (full-text search): no facets
+    assert EntitiesResponse.from_view(None, [], query).facets == {}
 
 
 def test_api_build_key(api_client, monkeypatch):
@@ -433,6 +499,17 @@ def test_api_search(api_client):
     assert len(data["results"]) == 3
     assert data["query_q"] == "metall"
     assert METALL_ID in {e["id"] for e in data["results"]}
+    ids = [e["id"] for e in data["results"]]
+
+    # the hits are paged
+    data = api_client.get("/entities?q=metall&limit=2").json()
+    assert [e["id"] for e in data["results"]] == ids[:2]
+    assert data["total"] == 3 and data["pages"] == 2
+    assert "offset=2" in data["next"]
+    data = api_client.get("/entities?q=metall&limit=2&offset=2").json()
+    assert [e["id"] for e in data["results"]] == ids[2:]
+    assert data["next"] is None
+    assert api_client.get("/entities?q=metall&limit=0").json()["results"] == []
 
     res = api_client.get("/entities?q=metall&filter:dataset=eu_authorities")
     assert len(res.json()["results"]) == 0
@@ -496,7 +573,6 @@ def test_api_resolver_uri(api_client, tmp_path, monkeypatch):
     the note in `docs/api.md`), so this builds one: entities written through a
     store that has the linker get it stamped on by the writer.
     """
-    from followthemoney import StatementEntity
     from nomenklatura.db import Session, get_engine
     from nomenklatura.judgement import Judgement
     from nomenklatura.resolver import Resolver
@@ -512,6 +588,8 @@ def test_api_resolver_uri(api_client, tmp_path, monkeypatch):
         canonical = str(
             resolver.decide(A29WP_ID, ACER_ID, Judgement.POSITIVE, user="test")
         )
+        # a referent the store has no statements of
+        resolver.decide(canonical, GONE_ID, Judgement.POSITIVE, user="test")
         resolver.dump(dump)
     linker = get_linker(dump)
 
@@ -549,11 +627,16 @@ def test_api_resolver_uri(api_client, tmp_path, monkeypatch):
             assert res.status_code == 200, entity_id
             data = res.json()
             assert data["id"] == canonical, entity_id
-            assert set(data["referents"]) == {A29WP_ID, ACER_ID}, entity_id
+            assert set(data["referents"]) == {A29WP_ID, ACER_ID, GONE_ID}, entity_id
             assert set(data["properties"]["name"]) == {
                 "Article 29 Working Party",
                 "Agency for the Cooperation of Energy Regulators",
             }, entity_id
+
+        # the loader's store keeps the statements: the linker adds its referents
+        entity = api_store.get_view().get_entity(canonical)
+        loaded = api_store._load_entity(api_store._dump_entity(entity))
+        assert loaded.referents == entity.referents
 
         # and a query sees one entity, not one per referent
         res = api_client.get("/entities?filter:schema=PublicBody")

@@ -17,6 +17,8 @@
 
 duckdb paths follow the scheme directly: `duckdb://relative.duckdb`, `duckdb:///absolute/path.duckdb`; an empty path (or `duckdb://:memory:`) opens an in-memory database. The delta lake store (`lake+...`) is different: it queries parquet files through duckdb instead of owning a database file.
 
+The lake store's duckdb connection takes every core and 80% of the memory it sees, in each process. Running several processes (api workers), limit each with `FTMQ_DUCKDB_THREADS` and `FTMQ_DUCKDB_MEMORY_LIMIT` (e.g. `2GB`), see `ftmq.store.lake.DuckDBSettings`; a store's own `duckdb_config` wins over them.
+
 ## Merged entities (resolver / linker)
 
 A store resolves entity ids through a [`nomenklatura`](https://github.com/opensanctions/nomenklatura) `Linker`, the deduplication decisions that merge several source ids into one canonical entity. Without one every id is its own entity.

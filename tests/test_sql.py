@@ -27,13 +27,15 @@ def test_sql():
     q = q.where(P(date__gte=2023))
     # every field lifts to a `canonical_id` subquery: filters select *entities*,
     # so they AND with each other instead of competing for the same statement
-    # row, and a matching entity is assembled from all of its statements
+    # row, and a matching entity is assembled from all of its statements. A
+    # conjunction nests them, the most selective innermost (property, dataset,
+    # schema): each sub-select only reads the entities the inner one found
     ids = "SELECT DISTINCT test_table.canonical_id FROM test_table"
     whereclause = f"""WHERE test_table.canonical_id IN
-        ({ids} WHERE test_table.dataset IN (__[POSTCOMPILE_dataset_1]))
-    AND test_table.canonical_id IN ({ids} WHERE test_table.schema = :schema_1)
-    AND test_table.canonical_id IN
-        ({ids} WHERE test_table.prop = :prop_1 AND test_table.value >= :value_1)"""
+        ({ids} WHERE test_table.schema = :schema_1 AND test_table.canonical_id IN
+            ({ids} WHERE test_table.dataset IN (__[POSTCOMPILE_dataset_1])
+            AND test_table.canonical_id IN
+                ({ids} WHERE test_table.prop = :prop_1 AND test_table.value >= :value_1)))"""
     fields = """test_table.id, test_table.entity_id, test_table.canonical_id, test_table.prop,
     test_table.prop_type, test_table.schema, test_table.value, test_table.original_value,
     test_table.dataset, test_table.origin, test_table.lang, test_table.external,
@@ -195,7 +197,8 @@ def test_sql():
 
     # grouped aggregations: one select per grouper, the specs' rows joined
     # against the distinct (entity, group value) pairs and grouped - one round
-    # trip per grouper instead of one per group value
+    # trip per grouper instead of one per group value. The matching ids and the
+    # pairs are CTEs, computed once however often the select reads them
     q = (
         Query()
         .where(M(dataset="test"), M(schema="Project"))
@@ -208,12 +211,15 @@ def test_sql():
     assert _compare_str(
         res,
         f"""
-        SELECT 'properties.amountEur', 'max', anon_1.gval, max({NUMERIC}) AS max_1
-        FROM test_table JOIN (SELECT DISTINCT test_table.canonical_id AS cid, substring(test_table.value, 1, 4) AS gval
+        WITH anon_2 AS (SELECT DISTINCT test_table.canonical_id AS canonical_id
+        FROM test_table WHERE test_table.schema = 'Project'
+        AND test_table.canonical_id IN (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.dataset = 'test')),
+        anon_1 AS (SELECT DISTINCT test_table.canonical_id AS cid, substring(test_table.value, 1, 4) AS gval
         FROM test_table
         WHERE test_table.prop_type = 'date'
-        AND test_table.canonical_id IN (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.dataset = 'test')
-        AND test_table.canonical_id IN (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.schema = 'Project')) AS anon_1 ON test_table.canonical_id = anon_1.cid
+        AND test_table.canonical_id IN (SELECT anon_2.canonical_id FROM anon_2))
+        SELECT 'properties.amountEur', 'max', anon_1.gval, max({NUMERIC}) AS max_1
+        FROM test_table JOIN anon_1 ON test_table.canonical_id = anon_1.cid
         WHERE test_table.prop = 'amountEur' GROUP BY anon_1.gval
         """,
     )
@@ -233,10 +239,10 @@ def test_sql():
         f"""
         SELECT {fields} FROM test_table
         WHERE test_table.canonical_id IN
-            ({ids} WHERE test_table.prop_type = 'entity' AND test_table.value = 'my_id')
-        AND test_table.canonical_id IN
-            ({ids} WHERE test_table.prop = 'date' AND test_table.value = '2023')
-        AND test_table.canonical_id IN ({ids} WHERE test_table.schema = 'Event')
+            ({ids} WHERE test_table.schema = 'Event' AND test_table.canonical_id IN
+                ({ids} WHERE test_table.prop = 'date' AND test_table.value = '2023'
+                AND test_table.canonical_id IN
+                    ({ids} WHERE test_table.prop_type = 'entity' AND test_table.value = 'my_id')))
         ORDER BY test_table.canonical_id
         """,
     )
@@ -255,8 +261,9 @@ def test_sql():
         q.sql.statements,
         f"""
         SELECT {fields} FROM test_table
-        WHERE test_table.canonical_id IN ({ids} WHERE test_table.dataset = :dataset_1)
-        AND test_table.canonical_id IN ({ids} WHERE test_table.schema = :schema_1)
+        WHERE test_table.canonical_id IN
+            ({ids} WHERE test_table.schema = :schema_1 AND test_table.canonical_id IN
+                ({ids} WHERE test_table.dataset = :dataset_1))
         ORDER BY test_table.canonical_id
         """,
     )
@@ -282,12 +289,13 @@ def test_sql_ids():
     assert "WHERE test_table.canonical_id = :canonical_id_1" in str(q.sql.statements)
 
     # the different id fields AND together (like any two different fields);
-    # they used to be OR-ed into one clause
+    # they used to be OR-ed into one clause. The entity-level `canonical_id`
+    # predicate folds into the membership's sub-select
     q = Query().where(M(entity_id="a", canonical_id="b"))
     assert (
         "WHERE test_table.canonical_id IN (SELECT DISTINCT test_table.canonical_id"
-        " FROM test_table WHERE test_table.entity_id = :entity_id_1)"
-        " AND test_table.canonical_id = :canonical_id_1"
+        " FROM test_table WHERE test_table.entity_id = :entity_id_1"
+        " AND test_table.canonical_id = :canonical_id_1)"
         in " ".join(str(q.sql.canonical_ids).split())
     )
 
@@ -376,14 +384,14 @@ def test_sql_boolean_tree():
     ids = "SELECT DISTINCT test_table.canonical_id FROM test_table"
 
     # different props AND together - one row cannot hold two props, so each
-    # field lifts to its own entity-level sub-select
+    # field lifts to its own entity-level sub-select, nested in one another
     assert _compare_str(
         where(Query().where(P(name="jane"), P(country="de"))),
         f"""
         {ids} WHERE test_table.canonical_id IN
-            ({ids} WHERE test_table.prop = 'name' AND test_table.value = 'jane')
-        AND test_table.canonical_id IN
-            ({ids} WHERE test_table.prop = 'country' AND test_table.value = 'de')
+            ({ids} WHERE test_table.prop = 'country' AND test_table.value = 'de'
+            AND test_table.canonical_id IN
+                ({ids} WHERE test_table.prop = 'name' AND test_table.value = 'jane'))
         """,
     )
 
@@ -408,15 +416,16 @@ def test_sql_boolean_tree():
         """,
     )
 
-    # nesting: a flat leaf ANDs with a nested OR group
+    # nesting: a flat leaf ANDs with a nested OR group, which, entity-level,
+    # filters the leaf's sub-select
     assert _compare_str(
         where(Query().where(M(schema="Person") & (P(name="jane") | P(name="joe")))),
         f"""
-        {ids} WHERE test_table.canonical_id IN ({ids} WHERE test_table.schema = 'Person')
+        {ids} WHERE test_table.canonical_id IN ({ids} WHERE test_table.schema = 'Person'
         AND (test_table.canonical_id IN
             ({ids} WHERE test_table.prop = 'name' AND test_table.value = 'jane')
         OR test_table.canonical_id IN
-            ({ids} WHERE test_table.prop = 'name' AND test_table.value = 'joe'))
+            ({ids} WHERE test_table.prop = 'name' AND test_table.value = 'joe')))
         """,
     )
 
@@ -435,8 +444,8 @@ def test_sql_boolean_tree():
     assert _compare_str(
         where(Query().where(M(dataset="d1")).where(M(dataset="d2"))),
         f"""
-        {ids} WHERE test_table.canonical_id IN ({ids} WHERE test_table.dataset = 'd1')
-        AND test_table.canonical_id IN ({ids} WHERE test_table.dataset = 'd2')
+        {ids} WHERE test_table.canonical_id IN ({ids} WHERE test_table.dataset = 'd2'
+        AND test_table.canonical_id IN ({ids} WHERE test_table.dataset = 'd1'))
         """,
     )
 
@@ -522,9 +531,9 @@ def test_sql_null():
         """
         SELECT DISTINCT test_table.canonical_id FROM test_table
         WHERE test_table.canonical_id IN
-            (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.schema = 'Person')
-        AND test_table.canonical_id IN
-            (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.prop = 'name')
+            (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.schema = 'Person'
+            AND test_table.canonical_id IN
+                (SELECT DISTINCT test_table.canonical_id FROM test_table WHERE test_table.prop = 'name'))
         """,
     )
 
@@ -935,15 +944,21 @@ def test_sql_facet_filter():
     res = " ".join(_literal(ranged.sql.grouped_aggregations(P("beneficiary"))).split())
     assert res.count("HAVING") == 1
     assert f"HAVING sum({NUMERIC}) >= 1000000 AND sum({NUMERIC}) < 2500.5" in res
-    # every union branch reads the restricted pairs
+    # every union branch reads the restricted pairs, one CTE (`anon_1`)
     counted = ranged.aggregate(A(count=M("id"), by=P("beneficiary")))
-    res = _literal(counted.sql.grouped_aggregations(P("beneficiary")))
-    assert res.count("UNION") == 1 and res.count("HAVING") == 2
+    res = " ".join(_literal(counted.sql.grouped_aggregations(P("beneficiary"))).split())
+    assert res.count("UNION") == 1 and res.count("HAVING") == 1
+    first, second = res.split("UNION ALL")
+    assert "anon_1 AS (SELECT anon_2.cid AS cid, anon_2.gval AS gval" in first
+    # an entity count reads the pairs alone, a metric joins the statements
+    assert "count(DISTINCT anon_1.cid) AS count_1 FROM anon_1 GROUP BY" in first
+    assert "FROM test_table JOIN anon_1 ON" in second
 
     # the total counts the passing group values, over the statement table
     total = " ".join(_literal(ranged.sql.grouped_total(P("beneficiary"))).split())
-    assert total.startswith(
+    assert (
         "SELECT count(DISTINCT test_table.value) AS count_1 FROM test_table WHERE"
+        in total
     )
     assert "HAVING" in total
     # a facet the filter doesn't apply to

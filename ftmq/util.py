@@ -389,19 +389,29 @@ def make_fingerprint_id(*values: Any) -> str | None:
     return make_entity_id(*map(make_fingerprint, values))
 
 
-def get_dehydrated_entity(e: Entity) -> Entity:
-    """Reduce an entity to the properties needed to compute its caption."""
+def get_dehydrated_entity(e: Entity) -> ValueEntity:
+    """Reduce an entity to the properties needed to compute its caption.
+
+    A `ValueEntity`, as it keeps the datasets and referents: a `StatementEntity`
+    only has those of its statements.
+    """
     properties: SDict = {}
     for prop in e.schema.caption:
         values = [e.caption] if e.caption else e.get(prop)[:1]
         if values:
             properties = {prop: values}
             break
-    data = {"id": e.id, "schema": e.schema.name, "properties": properties}
-    return make_entity(data, e.__class__)
+    data = {
+        "id": e.id,
+        "schema": e.schema.name,
+        "properties": properties,
+        "datasets": list(e.datasets),
+        "referents": list(e.referents),
+    }
+    return make_entity(data, ValueEntity)
 
 
-def get_featured_entity(e: Entity) -> Entity:
+def get_featured_entity(e: Entity) -> ValueEntity:
     """Reduce an entity to its caption and featured properties."""
     featured = get_dehydrated_entity(e)
     for prop in e.schema.featured:

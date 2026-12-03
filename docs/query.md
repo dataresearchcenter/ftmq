@@ -192,7 +192,7 @@ for proxy in view.query(q):
 ```
 
 !!! note "SQL / Lake stores"
-    The SQL translation ([`query.sql`][ftmq.Query.sql]) compiles arbitrary `& | ~` trees with the in-memory semantics. Every condition becomes an entity-level `canonical_id IN (...)` sub-select (co-referring conditions share one, see [What AND means](#what-and-means)), so whole canonical entities come back. Chained same-field filters AND; spell alternatives as `P(name__in=[...])` or `P(name="a") | P(name="b")`. A [`select`](#selecting-properties) projection only restricts the statement fetch, never the sub-selects, `count` or the aggregations.
+    The SQL translation ([`query.sql`][ftmq.Query.sql]) compiles arbitrary `& | ~` trees with the in-memory semantics. Every condition becomes an entity-level `canonical_id IN (...)` sub-select (co-referring conditions share one, see [What AND means](#what-and-means)), so whole canonical entities come back. The sub-selects of a conjunction nest, the most selective innermost (a value lookup, other property conditions, dataset / context columns, schema, the view scope), so each only reads the entities the one inside it found; a view holding every dataset of its store leaves its scope out. A select reading the matching entities several times (the aggregations) computes them once, as a CTE. Chained same-field filters AND; spell alternatives as `P(name__in=[...])` or `P(name="a") | P(name="b")`. A [`select`](#selecting-properties) projection only restricts the statement fetch, never the sub-selects, `count` or the aggregations.
 
     On SQLite, `like` is case-insensitive for ASCII (SQLite's `LIKE` collation), unlike in memory and on DuckDB.
 

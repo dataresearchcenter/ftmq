@@ -6,7 +6,7 @@ from anystore.store import get_store as get_anystore
 from anystore.util import make_data_checksum
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
-from followthemoney import StatementEntity, registry
+from followthemoney import StatementEntity, ValueEntity, registry
 
 from ftmq.api.query import RetrieveParams, build_query, params_from_request
 from ftmq.api.serialize import (
@@ -23,7 +23,9 @@ from ftmq.api.store import (
     get_dataset,
     get_entities,
     get_entity,
+    get_existing_ids,
     get_loader,
+    get_lookup_ids,
     get_network,
     get_projection,
     get_store,
@@ -34,7 +36,6 @@ from ftmq.model import Catalog, Dataset
 from ftmq.network import Link, Projection, edge_slots
 from ftmq.query import Query, QueryError
 from ftmq.search.store import get_store as get_search_store
-from ftmq.types import Entity
 from ftmq.util import get_dehydrated_entity, must_str
 
 
@@ -50,7 +51,9 @@ def get_cache() -> Store:
     return get_anystore(**settings.cache.model_dump())
 
 
-def get_nested(entities: list[Entity], params: RetrieveParams) -> list:
+def get_nested(
+    entities: list[StatementEntity | ValueEntity], params: RetrieveParams
+) -> list:
     """The entities the given ones reference, to inline with `nested=true`."""
     if not params.nested:
         return []
@@ -96,14 +99,30 @@ def entity_list(
             if len(q) < settings.min_search_length:
                 raise HTTPException(400, [f"Invalid search query: `{q}`"])
             hits = [e.to_proxy() for e in get_search_store().search(q, query)]
+            offset = query.offset or 0
             return EntitiesResponse.from_view(
                 request=request,
-                entities=hits,
+                entities=hits[offset : offset + (query.limit or 0)],
                 query=query,
                 total=len(hits),
                 query_q=q,
             )
-        entities: list[Entity] = []
+        ids = None if retrieve_params.stats else get_lookup_ids(query)
+        if ids is not None:
+            ids = get_existing_ids(ids)
+            offset = query.offset or 0
+            # only the page through the loader, which may hold it already
+            page = ids[offset : offset + (query.limit or 0)]
+            found = get_loader().get_many(StatementEntity, page).values()
+            shaped = [shape(e, retrieve_params) for e in found]
+            return EntitiesResponse.from_view(
+                request=request,
+                entities=shaped,
+                query=query,
+                adjacents=get_nested(shaped, retrieve_params),
+                total=len(ids),
+            )
+        entities: list[StatementEntity | ValueEntity] = []
         # `limit=0` asks for aggregations / stats only
         if query.limit != 0:
             entities = [shape(e, retrieve_params) for e in view.query(query)]

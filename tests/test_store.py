@@ -608,6 +608,45 @@ def test_store_scoped_views(tmp_path):
         assert len([e for e in view_a.query(Query())]) == 2
 
 
+def test_store_view_spans_store(tmp_path):
+    # the default view of a store without a `dataset` holds every dataset, so
+    # its scope filters nothing and stays out of the compiled query
+    entities = [
+        make_entity(
+            {"id": "a", "schema": "Person", "properties": {"name": ["Jane"]}},
+            StatementEntity,
+            "ds_a",
+        ),
+        make_entity(
+            {"id": "b", "schema": "Person", "properties": {"name": ["Joe"]}},
+            StatementEntity,
+            "ds_b",
+        ),
+    ]
+    stores = [
+        SQLStore(uri=f"sqlite:///{tmp_path}/span.db", linker=get_resolver()),
+        LakeStore(uri=tmp_path / "span-lake", linker=get_resolver()),
+    ]
+    q = Query().where(M(schema="Person"))
+    for store in stores:
+        with store.writer() as bulk:
+            for e in entities:
+                bulk.add_entity(e)
+        view = store.default_view()
+        assert view._sql(q).scope is None
+        assert {e.id for e in view.query(q)} == {"a", "b"}
+        view_a = store.view(make_dataset("ds_a"))
+        assert view_a._sql(q).scope == {"ds_a"}
+        assert {e.id for e in view_a.query(q)} == {"a"}
+    # an explicit `dataset` keeps its scope, other datasets may be stored
+    store = SQLStore(
+        dataset="ds_a", uri=f"sqlite:///{tmp_path}/span.db", linker=get_resolver()
+    )
+    view = store.default_view()
+    assert view._sql(q).scope == {"ds_a"}
+    assert {e.id for e in view.query(q)} == {"a"}
+
+
 def test_store_memory(proxies):
     assert _run_store_test_implicit(MemoryStore, proxies)
     assert _run_store_test(MemoryStore, proxies)
@@ -903,6 +942,28 @@ def test_store_lake_s3_secret(tmp_path, monkeypatch):
         assert "key_id=key" in secret_string(con)
     finally:
         con.execute("DROP SECRET secret")
+
+
+def test_store_lake_duckdb_settings(tmp_path, monkeypatch):
+    uri = tmp_path / "duckdb_lake"
+    with LakeStore(uri=uri, dataset="test").writer() as bulk:
+        bulk.add_entity(
+            make_entity(
+                {"id": "j", "schema": "Person", "properties": {"name": ["Jane"]}},
+                StatementEntity,
+                "test",
+            )
+        )
+    sql = "SELECT current_setting('threads'), current_setting('memory_limit')"
+    monkeypatch.setenv("FTMQ_DUCKDB_THREADS", "1")
+    monkeypatch.setenv("FTMQ_DUCKDB_MEMORY_LIMIT", "512MB")
+    store = LakeStore(uri=uri, dataset="test")
+    assert store._duckdb.sql(sql).fetchone() == (1, "488.2 MiB")
+    with store.cursor() as cur:
+        assert cur.sql(sql).fetchone() == (1, "488.2 MiB")
+    # the store's own config wins
+    store = LakeStore(uri=uri, dataset="test", duckdb_config={"threads": "2"})
+    assert store._duckdb.sql(sql).fetchone() == (2, "488.2 MiB")
 
 
 def test_store_lake_statements_to_table():

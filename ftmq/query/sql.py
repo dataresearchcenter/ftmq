@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     BooleanClauseList,
     Column,
+    ColumnElement,
     MetaData,
     Select,
     and_,
@@ -32,6 +33,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from ftmq.query.aggregations import Agg, filters_for, groupers
 from ftmq.query.exceptions import QueryError
 from ftmq.query.leaves import (
+    EntityIdLeaf,
     GroupLeaf,
     Leaf,
     PropertyLeaf,
@@ -97,6 +99,19 @@ class Lookup:
     @property
     def clauses(self) -> list[Any]:
         return [] if self.where is None else [self.where]
+
+
+# nesting order of a conjunction's memberships, the most selective innermost
+VALUE, CONDITION, ROW, SCHEMA, SCOPE = range(5)
+
+
+@dataclass(eq=False)
+class Membership:
+    """Entity-level "some row matches `pred`", not yet lifted to a sub-select,
+    so that a conjunction can nest its memberships into one chain."""
+
+    pred: Any
+    rank: int
 
 
 # sqlite numeric: contains a digit, and nothing a number can't contain
@@ -270,14 +285,50 @@ class Sql:
         """Lift a row predicate to an entity-level membership: some row matches."""
         return self.id_col.in_(self._entity_ids(pred))
 
+    def _lift(self, part: Any) -> Any:
+        """An entity-level clause for a part, a membership as its own sub-select."""
+        if isinstance(part, Membership):
+            return self._membership(part.pred)
+        return part
+
+    def _nest(self, parts: list[Any]) -> tuple[Select[Any] | None, list[Any]]:
+        """AND the parts: the ids of the entities with a row for each membership,
+        as one sub-select chain with the other parts folded into its outermost
+        select, or, without a membership, the other parts as they are.
+
+        Each select of the chain only reads the entities its inner select
+        found, so a selective membership spares the scans of the broad ones.
+        """
+        chain = sorted(
+            (p for p in parts if isinstance(p, Membership)), key=lambda m: m.rank
+        )
+        rest = [p for p in parts if not isinstance(p, Membership)]
+        ids: Select[Any] | None = None
+        for i, member in enumerate(chain):
+            where = [member.pred]
+            if ids is not None:
+                where.append(self.id_col.in_(ids))
+            if i == len(chain) - 1:
+                # entity-level clauses, so they filter the ids as well
+                where.extend(rest)
+            ids = self._entity_ids(and_(*where))
+        return (ids, []) if ids is not None else (None, rest)
+
+    def _conjunction(self, parts: list[Any]) -> Any:
+        ids, rest = self._nest(parts)
+        if ids is not None:
+            return self.id_col.in_(ids)
+        return and_(true(), *rest)
+
     def _family_clause(self, leaf: Leaf, lookup: Lookup) -> Any:
         """Clause for a property / group leaf; `null` tests presence of such a row."""
         if self._is_null(leaf):
             if leaf.value:
                 return self._absent(lookup.where)
-            return self._membership(lookup.where)
-        return self._membership(
-            and_(lookup.where, self.get_expression(lookup.value, leaf))
+            return Membership(lookup.where, CONDITION)
+        rank = VALUE if leaf.comparator in ("eq", "in") else CONDITION
+        return Membership(
+            and_(lookup.where, self.get_expression(lookup.value, leaf)), rank
         )
 
     def _schema_clause(self, f: Leaf) -> Any:
@@ -289,34 +340,30 @@ class Sql:
             values = f.value if isinstance(f.value, (set, frozenset)) else {f.value}
             positive = self.table.c.schema.in_(sorted(values))
         else:
-            return self._membership(self.get_expression(self.table.c.schema, f))
+            return Membership(self.get_expression(self.table.c.schema, f), SCHEMA)
         if negated:
             return self._absent(positive)
-        return self._membership(positive)
+        return Membership(positive, SCHEMA)
 
-    def _row_membership(self, leaves: Iterable[Leaf]) -> Any:
+    def _row_membership(self, leaves: Iterable[Leaf]) -> Membership:
         """One membership for co-referring row-scoped leaves, all on a single row."""
         rows = [
             self.get_expression(self.lookup(f.ref).value, f)
             for f in sorted(leaves, key=lambda f: (f.key, f.comparator))
         ]
-        return self._membership(and_(true(), *rows))
+        return Membership(and_(true(), *rows), ROW)
 
-    def _bound_clause(self, leaves: list[Leaf]) -> Any:
+    def _bound_clause(self, leaves: list[Leaf]) -> Membership:
         """One membership for bounds on one property / group, all on a single row."""
         lookup = self.lookup(leaves[0].ref)
-        return self._membership(
-            and_(
-                lookup.where,
-                *(
-                    self.get_expression(lookup.value, f)
-                    for f in sorted(leaves, key=lambda f: f.comparator)
-                ),
-            )
+        bounds = (
+            self.get_expression(lookup.value, f)
+            for f in sorted(leaves, key=lambda f: f.comparator)
         )
+        return Membership(and_(lookup.where, *bounds), CONDITION)
 
     def _leaf_clause(self, leaf: Leaf) -> Any:
-        """Lift one leaf to an entity-level `canonical_id IN (...)` clause."""
+        """One leaf as an entity-level clause or a membership."""
         if isinstance(leaf, (SchemaLeaf, SchemataLeaf)):
             # already entity-level, membership or anti-join
             return self._schema_clause(leaf)
@@ -330,10 +377,12 @@ class Sql:
         if column is self.id_col:
             # already true for every row of a matching entity
             return row
-        return self._membership(row)
+        if isinstance(leaf, EntityIdLeaf) and leaf.comparator in ("eq", "in"):
+            return Membership(row, VALUE)
+        return Membership(row, ROW)
 
-    def _expr_clause(self, expr: Expr) -> Any:
-        """Compile a node; co-referring leaves of an AND share one sub-select."""
+    def _parts(self, expr: Expr) -> list[Any]:
+        """The clauses of a node's children, its memberships not yet lifted."""
         leaves = [c for c in expr.children if isinstance(c, Leaf)]
         if expr.connector == OR:
             clauses = {leaf: self._leaf_clause(leaf) for leaf in leaves}
@@ -345,10 +394,16 @@ class Sql:
                 parts.append(self._expr_clause(child))
             elif child in clauses:
                 parts.append(clauses[child])
+        return parts
+
+    def _expr_clause(self, expr: Expr) -> Any:
+        """Compile a node; co-referring leaves of an AND share one sub-select."""
+        parts = self._parts(expr)
         # an empty node is `true` (`false` when negated)
-        combined = (
-            or_(*parts) if parts and expr.connector == OR else and_(true(), *parts)
-        )
+        if parts and expr.connector == OR:
+            combined = or_(*(self._lift(p) for p in parts))
+        else:
+            combined = self._conjunction(parts)
         return not_(combined) if expr.negated else combined
 
     def _conjunction_clauses(self, leaves: Iterable[Leaf]) -> dict[Leaf, Any]:
@@ -403,20 +458,47 @@ class Sql:
         return clauses
 
     @cached_property
-    def _clauses(self) -> list[Any]:
-        """The filter tree and view scope as entity-level predicates."""
-        clauses = [self._expr_clause(self.q.q)] if self.q.q is not None else []
+    def _filter(self) -> tuple[Select[Any] | None, list[Any]]:
+        """The filter tree and view scope, nested (see `_nest`)."""
+        root = self.q.q
+        parts: list[Any] = []
+        if root is not None:
+            if root.connector == OR or root.negated:
+                parts.append(self._expr_clause(root))
+            else:
+                parts.extend(self._parts(root))
         # the scope selects entities, not rows: a match keeps its out-of-scope rows
         if self.scope:
-            clauses.append(
-                self._membership(self.table.c.dataset.in_(sorted(self.scope)))
+            parts.append(
+                Membership(self.table.c.dataset.in_(sorted(self.scope)), SCOPE)
             )
-        return clauses
+        return self._nest(parts)
+
+    @cached_property
+    def _clauses(self) -> list[Any]:
+        """The filter tree and view scope as entity-level predicates."""
+        ids, rest = self._filter
+        return [self.id_col.in_(ids)] if ids is not None else rest
 
     @cached_property
     def clause(self) -> BooleanClauseList:
         # `and_(true(), x)` collapses to `x`; an empty conjunction is `true`
         return and_(true(), *self._base_clauses, *self._prune_clauses, *self._clauses)
+
+    @cached_property
+    def _shared_clause(self) -> ColumnElement[bool]:
+        """`clause` with the matching ids as a CTE, for a statement reading them
+        several times (the aggregations), which then computes them once."""
+        ids, _ = self._filter
+        if ids is None:
+            return self.clause
+        matching = ids.cte()
+        return and_(
+            true(),
+            *self._base_clauses,
+            *self._prune_clauses,
+            self.id_col.in_(select(matching.c[self.source.id_column])),
+        )
 
     @cached_property
     def _projection_clauses(self) -> list[Any]:
@@ -604,7 +686,7 @@ class Sql:
     def aggregations(self) -> Select:
         qs = [
             select(*self._tags(agg), self._aggregator(agg)).where(
-                *self.lookup(agg.ref).clauses, self.clause
+                *self.lookup(agg.ref).clauses, self._shared_clause
             )
             for agg in self._specs
         ]
@@ -629,18 +711,18 @@ class Sql:
         Returns:
             The unioned select.
         """
-        g = self.lookup(grouper)
-        pairs = self._pairs(grouper)
-        for passing in self._passing_groups(grouper, pairs.subquery()):
-            pairs = pairs.where(g.value.in_(passing))
+        # CTEs: the pairs and the matching ids are read several times
+        pairs = self._pairs(grouper).cte()
+        passing = self._passing_groups(grouper, pairs)
+        if passing:
+            pairs = select(pairs).where(*(pairs.c.gval.in_(p) for p in passing)).cte()
         if limit is not None:
-            top = self._top_groups(grouper, pairs.subquery(), limit, offset)
-            pairs = pairs.where(g.value.in_(select(top.c[0])))
-        sub = pairs.subquery()
+            top = self._top_groups(grouper, pairs, limit, offset)
+            pairs = select(pairs).where(pairs.c.gval.in_(select(top.c[0]))).cte()
         qs = []
         for agg in self._specs:
             if grouper in agg.groups:
-                grouped = self._grouped_value(agg, sub)
+                grouped = self._grouped_value(agg, pairs)
                 columns = grouped.selected_columns
                 qs.append(grouped.with_only_columns(*self._tags(agg), *columns))
         return union_all(*qs)
@@ -652,11 +734,16 @@ class Sql:
         row filters. `None` if no facet filter applies to `grouper`.
         """
         g = self.lookup(grouper)
-        passing = self._passing_groups(grouper, self._pairs(grouper).subquery())
+        passing = self._passing_groups(grouper, self._pairs(grouper).cte())
         if not passing:
             return None
         return select(func.count(distinct(g.value))).where(
-            and_(true(), *g.clauses, self.clause, *(g.value.in_(p) for p in passing))
+            and_(
+                true(),
+                *g.clauses,
+                self._shared_clause,
+                *(g.value.in_(p) for p in passing),
+            )
         )
 
     def _pairs(self, grouper: Ref) -> Select:
@@ -664,7 +751,7 @@ class Sql:
         g = self.lookup(grouper)
         return (
             select(self.id_col.label("cid"), g.value.label("gval"))
-            .where(and_(true(), *g.clauses, self.clause))
+            .where(and_(true(), *g.clauses, self._shared_clause))
             .distinct()
         )
 
@@ -673,11 +760,11 @@ class Sql:
         selects = []
         specs = filters_for(grouper, self._specs, self.q.facet_filters)
         for agg, filters in specs.items():
-            metric = self._aggregator(agg)
+            grouped = self._grouped_value(agg, pairs)
+            metric = grouped.selected_columns[1]
             having = [
                 getattr(metric, self.COMPARATORS[f.op])(f.number) for f in filters
             ]
-            grouped = self._grouped_value(agg, pairs)
             selects.append(
                 grouped.with_only_columns(pairs.c.gval).having(and_(*having))
             )
@@ -713,6 +800,10 @@ class Sql:
         """`(gval, value)` rows of `agg` per group value of `pairs`; `outer`
         keeps the group values without a row to aggregate."""
         lookup = self.lookup(agg.ref)
+        if agg.func == "count" and lookup.value is self.id_col:
+            # the pairs already hold the entities, each with a row
+            count = func.count(distinct(pairs.c.cid))
+            return select(pairs.c.gval, count).group_by(pairs.c.gval)
         rows = and_(true(), *self._base_clauses, *lookup.clauses)
         joined = self.id_col == pairs.c.cid
         grouped = select(pairs.c.gval, self._aggregator(agg)).group_by(pairs.c.gval)

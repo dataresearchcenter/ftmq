@@ -67,6 +67,8 @@ granian --interface asgi ftmq.api.app:app
 
 For production, run several workers (`granian --interface asgi --workers 4 ftmq.api.app:app`). Routes run in a thread pool, which helps I/O-bound backends (lake, postgres); for CPU-bound work add workers. Any other ASGI server (uvicorn, hypercorn, ...) works as well.
 
+For a lake store, run one worker per core with one duckdb thread each (`FTMQ_DUCKDB_THREADS=1`, plus a `FTMQ_DUCKDB_MEMORY_LIMIT`; see [stores](./stores.md)): duckdb otherwise starts a thread per core and claims 80% of the memory in every worker, and one query gains little from more threads. Add `--respawn-failed-workers`, or granian stops when a worker dies (e.g. out of memory).
+
 ### 6. Verify
 
 ```bash
@@ -272,4 +274,4 @@ Deduplication: the resolver maps a requested id to its canonical one, so `/entit
 
 Caching: set `FTMQ_API_USE_CACHE=1` and point `FTMQ_API_CACHE_URI` at any [anystore](https://docs.investigraph.dev/lib/anystore) backend (redis, a filesystem path, ...). Responses are cached by request url.
 
-Entities are read through an anystore `Loader`: within a request each entity is fetched once, and the entities that `nested=true` inlines in one batched query. With `FTMQ_API_USE_CACHE` they are also kept in the `loader` sub-store of `FTMQ_API_CACHE_URI`, so flushing the api cache flushes them too.
+Entities are read through an anystore `Loader`: within a request each entity is fetched once, and the entities that `nested=true` inlines in one batched query. So is the page of an `/entities` request that filters by id only (`filter:id=`, without `stats`): an id query finds the listed ids that exist, and only the page is loaded. With `FTMQ_API_USE_CACHE` they are also kept in the api cache (`FTMQ_API_CACHE_URI`) under the `loader/` key prefix, so flushing the api cache flushes them too.
