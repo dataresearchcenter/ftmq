@@ -1781,6 +1781,242 @@
     }
   },
   {
+    "name": "facet_filter",
+    "dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "M",
+              "f": "dataset",
+              "op": "eq",
+              "v": "eu_fts_amif"
+            }
+          },
+          {
+            "leaf": {
+              "t": "M",
+              "f": "schema",
+              "op": "eq",
+              "v": "Payment"
+            }
+          }
+        ]
+      },
+      "limit": 0,
+      "offset": 0,
+      "aggregations": [
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "properties.beneficiary"
+          ]
+        }
+      ],
+      "facet_sort": "sum:properties.amountEur",
+      "facet_size": {
+        "properties.beneficiary": 50
+      },
+      "facet_filter": [
+        "sum:properties.amountEur:gte:1000000"
+      ],
+      "facet_offset": {
+        "properties.beneficiary": 100
+      }
+    },
+    "params": {
+      "filter:schema": [
+        "Payment"
+      ],
+      "filter:dataset": [
+        "eu_fts_amif"
+      ],
+      "metric:sum": [
+        "properties.amountEur"
+      ],
+      "facet": [
+        "properties.beneficiary"
+      ],
+      "facet_sort": [
+        "sum:properties.amountEur"
+      ],
+      "facet_size:properties.beneficiary": [
+        "50"
+      ],
+      "facet_filter": [
+        "sum:properties.amountEur:gte:1000000"
+      ],
+      "facet_offset:properties.beneficiary": [
+        "100"
+      ],
+      "limit": [
+        "0"
+      ]
+    },
+    "string": "facet=properties.beneficiary&facet_filter=sum%3Aproperties.amountEur%3Agte%3A1000000&facet_offset:properties.beneficiary=100&facet_size:properties.beneficiary=50&facet_sort=sum%3Aproperties.amountEur&filter:dataset=eu_fts_amif&filter:schema=Payment&limit=0&metric:sum=properties.amountEur",
+    "rql": "and(eq(schema,Payment),eq(dataset,eu_fts_amif),aggregate(properties.beneficiary,sum(properties.amountEur)))",
+    "params_dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "M",
+              "f": "dataset",
+              "op": "eq",
+              "v": "eu_fts_amif"
+            }
+          },
+          {
+            "leaf": {
+              "t": "M",
+              "f": "schema",
+              "op": "eq",
+              "v": "Payment"
+            }
+          }
+        ]
+      },
+      "limit": 0,
+      "offset": 0,
+      "aggregations": [
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "properties.beneficiary"
+          ]
+        }
+      ],
+      "facet_sort": "sum:properties.amountEur",
+      "facet_size": {
+        "properties.beneficiary": 50
+      },
+      "facet_filter": [
+        "sum:properties.amountEur:gte:1000000"
+      ],
+      "facet_offset": {
+        "properties.beneficiary": 100
+      }
+    },
+    "rql_dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "M",
+              "f": "dataset",
+              "op": "eq",
+              "v": "eu_fts_amif"
+            }
+          },
+          {
+            "leaf": {
+              "t": "M",
+              "f": "schema",
+              "op": "eq",
+              "v": "Payment"
+            }
+          }
+        ]
+      },
+      "aggregations": [
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "properties.beneficiary"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "facet_filter_range",
+    "dict": {
+      "aggregations": [
+        {
+          "func": "count",
+          "field": "id",
+          "by": [
+            "year"
+          ]
+        },
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "year"
+          ]
+        }
+      ],
+      "facet_filter": [
+        "count:id:gte:3",
+        "sum:properties.amountEur:gt:-10.5",
+        "sum:properties.amountEur:lte:2500000.25"
+      ]
+    },
+    "params": {
+      "metric:count": [
+        "id"
+      ],
+      "metric:sum": [
+        "properties.amountEur"
+      ],
+      "facet": [
+        "year"
+      ],
+      "facet_filter": [
+        "count:id:gte:3",
+        "sum:properties.amountEur:gt:-10.5",
+        "sum:properties.amountEur:lte:2500000.25"
+      ]
+    },
+    "string": "facet=year&facet_filter=count%3Aid%3Agte%3A3&facet_filter=sum%3Aproperties.amountEur%3Agt%3A-10.5&facet_filter=sum%3Aproperties.amountEur%3Alte%3A2500000.25&metric:count=id&metric:sum=properties.amountEur",
+    "rql": "aggregate(year,count(id),sum(properties.amountEur))",
+    "params_dict": {
+      "aggregations": [
+        {
+          "func": "count",
+          "field": "id",
+          "by": [
+            "year"
+          ]
+        },
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "year"
+          ]
+        }
+      ],
+      "facet_filter": [
+        "count:id:gte:3",
+        "sum:properties.amountEur:gt:-10.5",
+        "sum:properties.amountEur:lte:2500000.25"
+      ]
+    },
+    "rql_dict": {
+      "aggregations": [
+        {
+          "func": "count",
+          "field": "id",
+          "by": [
+            "year"
+          ]
+        },
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "year"
+          ]
+        }
+      ]
+    }
+  },
+  {
     "name": "select_with_agg_and_slice",
     "dict": {
       "q": {

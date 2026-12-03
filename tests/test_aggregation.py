@@ -179,6 +179,86 @@ def test_agg_facet_size(donations):
     ]
 
 
+def _beneficiaries(q: Query, donations) -> dict:
+    _ = list(q.apply_iter(donations))
+    return q.aggregator.result
+
+
+def test_agg_facet_filter(donations):
+    # a facet keeps the buckets whose metric passes its filters
+    q = Query().where(M(schema="Payment"))
+    q = q.aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    q = q.facet_size(P("beneficiary"), 100)
+    sums = _beneficiaries(q, donations)["groups"]["properties.beneficiary"]["sum"][
+        "properties.amountEur"
+    ]
+    assert len(sums) == 11
+    # bounds midway between bucket values, so float and NUMERIC sums agree
+    ranked = sorted(sums.values())
+    low = (ranked[3] + ranked[4]) / 2
+    high = (ranked[8] + ranked[9]) / 2
+
+    res = _beneficiaries(
+        q.facet_filter(sum=P("amountEur"), gte=round(low, 2)), donations
+    )
+    kept = res["groups"]["properties.beneficiary"]["sum"]["properties.amountEur"]
+    assert kept == {g: v for g, v in sums.items() if v >= low}
+    assert res["totals"] == {"properties.beneficiary": 7}
+
+    ranged = q.facet_filter(sum=P("amountEur"), gt=round(low, 2), lt=round(high, 2))
+    res = _beneficiaries(ranged, donations)
+    kept = res["groups"]["properties.beneficiary"]["sum"]["properties.amountEur"]
+    assert set(kept) == {g for g, v in sums.items() if low < v < high}
+    assert res["totals"] == {"properties.beneficiary": 5}
+
+    # a filter on another metric of the facet, with the facet sort and size
+    counted = q.aggregate(A(count=M("id"), by=P("beneficiary")))
+    counted = counted.facet_filter(count=M("id"), gte=10).order_facets(
+        sum=P("amountEur")
+    )
+    res = _beneficiaries(counted.facet_size(P("beneficiary"), 2), donations)
+    groups = res["groups"]["properties.beneficiary"]
+    passing = {g for g, n in groups["count"]["id"].items() if n >= 10}
+    assert len(groups["count"]["id"]) == 2 and passing == set(groups["count"]["id"])
+    assert res["totals"]["properties.beneficiary"] > 2
+
+    # a facet that doesn't group the metric is unfiltered and has no total
+    by_year = q.aggregate(A(count=M("id"), by=Year()))
+    res = _beneficiaries(
+        by_year.facet_filter(sum=P("amountEur"), gte=round(low, 2)), donations
+    )
+    assert res["totals"] == {"properties.beneficiary": 7}
+    assert len(res["groups"]["year"]["count"]["id"]) > 7
+
+    # no passing bucket: the facet is empty, its total zero
+    res = _beneficiaries(
+        q.facet_filter(sum=P("amountEur"), gt=ranked[-1] + 1), donations
+    )
+    assert "groups" not in res
+    assert res["totals"] == {"properties.beneficiary": 0}
+
+
+def test_agg_facet_offset(donations):
+    # pages of a facet concatenate to its full ranking
+    q = Query().where(M(schema="Payment"))
+    q = q.aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    q = q.order_facets(sum=P("amountEur"))
+
+    def page(q: Query) -> list[str]:
+        res = _beneficiaries(q, donations).get("groups", {})
+        sums = res.get("properties.beneficiary", {}).get("sum", {})
+        return list(sums.get("properties.amountEur", {}))
+
+    full = page(q)
+    assert len(full) == 11
+    pages = [
+        page(q.facet_size(P("beneficiary"), 3).facet_offset(P("beneficiary"), offset))
+        for offset in (0, 3, 6, 9, 12)
+    ]
+    assert [len(p) for p in pages] == [3, 3, 3, 2, 0]
+    assert [g for p in pages for g in p] == full
+
+
 def test_agg_groupby_meta(donations):
     res = _run(A(count=M("id"), by=M("schema")).aggs, donations)
     assert res["count"]["id"] == 474

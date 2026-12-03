@@ -3,6 +3,10 @@ import {
   type AggFunc,
   aggregationsFromDict,
   aggregationsToDict,
+  AGG_FUNCS,
+  FACET_FILTER_OPS,
+  FacetFilter,
+  type FacetFilterSpec,
   FacetOrder,
   type FacetSortSpec,
   uniqueAggs,
@@ -28,6 +32,24 @@ import { byString } from "./util.js";
 interface Slice {
   start: number;
   stop: number | null;
+}
+
+// a count on the wire (limit, offset, facet size / offset): ascii digits, few
+// enough to be exact as a number
+const COUNT = /^[0-9]{1,15}$/;
+const MAX_COUNT = 10 ** 15 - 1;
+
+/** The count a param holds (`limit`, `facet_size:<field>`, ...), `null` if absent or empty. */
+function count(items: Params, key: string): number | null {
+  const values = items[key] ?? [];
+  if (values.length > 1) {
+    throw new QueryError(`\`${key}\` takes a single value: \`${values}\``);
+  }
+  if (!values[0]) return null;
+  if (!COUNT.test(values[0])) {
+    throw new QueryError(`Invalid \`${key}\`: \`${values[0]}\``);
+  }
+  return parseInt(values[0], 10);
 }
 
 function makeSlice(limit: number | null, offset: number | null): Slice | null {
@@ -82,6 +104,8 @@ interface QueryInit {
   selection?: Ref[];
   facetSort?: FacetOrder | null;
   facetSizes?: Record<string, number>;
+  facetFilters?: FacetFilter[];
+  facetOffsets?: Record<string, number>;
 }
 
 /** Facet sizes keyed by wire spelling, in sorted key order. */
@@ -91,6 +115,34 @@ function sortedSizes(sizes: Record<string, number>): Record<string, number> {
       .sort(byString)
       .map((k) => [k, sizes[k]]),
   );
+}
+
+/** Facet offsets in sorted key order, without the default zero. */
+function sortedOffsets(
+  offsets: Record<string, number>,
+): Record<string, number> {
+  return sortedSizes(
+    Object.fromEntries(Object.entries(offsets).filter(([, n]) => n !== 0)),
+  );
+}
+
+/** Dedupe and order facet filters by their wire spelling, as the Python side does. */
+function uniqueFilters(filters: FacetFilter[]): FacetFilter[] {
+  const seen = new Map<string, FacetFilter>();
+  for (const f of filters) seen.set(f.wire, f);
+  return [...seen.values()].sort((a, b) => byString(a.wire, b.wire));
+}
+
+/** The `<name>:<field>=N` params, e.g. `facet_size:properties.beneficiary=50`. */
+function facetNumbers(items: Params, name: string): Record<string, number> {
+  const numbers: Record<string, number> = {};
+  for (const key of Object.keys(items)) {
+    if (!key.startsWith(`${name}:`)) continue;
+    const number = count(items, key);
+    if (number === null) throw new QueryError(`Invalid \`${key}\`: no value`);
+    numbers[refFromWire(key.slice(name.length + 1)).wire] = number;
+  }
+  return numbers;
 }
 
 /** Dedupe and order refs by their wire spelling, as the Python side does. */
@@ -109,6 +161,8 @@ export class Query {
   selection: Ref[];
   facetSort: FacetOrder | null;
   facetSizes: Record<string, number>;
+  facetFilters: FacetFilter[];
+  facetOffsets: Record<string, number>;
 
   constructor(init: QueryInit = {}) {
     this.q = init.q ?? null;
@@ -118,6 +172,8 @@ export class Query {
     this.selection = uniqueRefs(init.selection ?? []);
     this.facetSort = init.facetSort ?? null;
     this.facetSizes = sortedSizes(init.facetSizes ?? {});
+    this.facetFilters = uniqueFilters(init.facetFilters ?? []);
+    this.facetOffsets = sortedOffsets(init.facetOffsets ?? {});
   }
 
   private chain(patch: QueryInit): Query {
@@ -135,6 +191,14 @@ export class Query {
         patch.facetSort !== undefined ? patch.facetSort : this.facetSort,
       facetSizes:
         patch.facetSizes !== undefined ? patch.facetSizes : this.facetSizes,
+      facetFilters:
+        patch.facetFilters !== undefined
+          ? patch.facetFilters
+          : this.facetFilters,
+      facetOffsets:
+        patch.facetOffsets !== undefined
+          ? patch.facetOffsets
+          : this.facetOffsets,
     });
   }
 
@@ -178,12 +242,43 @@ export class Query {
 
   /** Set how many buckets a facet returns: `q.facetSize(P("beneficiary"), 50)`. */
   facetSize(ref: Ref, size: number): Query {
-    if (!Number.isInteger(size) || size < 1) {
+    if (!Number.isInteger(size) || size < 1 || size > MAX_COUNT) {
       throw new QueryError(
         `Invalid facet size for \`${ref.wire}\`: \`${size}\``,
       );
     }
     return this.chain({ facetSizes: { ...this.facetSizes, [ref.wire]: size } });
+  }
+
+  /** Keep the facet buckets whose grouped metric passes the bounds:
+   * `q.facetFilter({ sum: P("amountEur"), gte: 1000000 })`. Chained calls AND. */
+  facetFilter(spec: FacetFilterSpec): Query {
+    const funcs = [...AGG_FUNCS].filter((func) => spec[func] !== undefined);
+    if (funcs.length !== 1) {
+      throw new QueryError("Facet filter takes exactly one `func: ref` pair");
+    }
+    const [func] = funcs;
+    const filters = FACET_FILTER_OPS.filter((op) => spec[op] !== undefined).map(
+      (op) => new FacetFilter(func, spec[func] as Ref, op, spec[op]!),
+    );
+    if (!filters.length) {
+      throw new QueryError(
+        "Facet filter takes a bound: `gt`, `gte`, `lt` or `lte`",
+      );
+    }
+    return this.chain({ facetFilters: [...this.facetFilters, ...filters] });
+  }
+
+  /** Skip the first (ranked) buckets of a facet: `q.facetOffset(P("beneficiary"), 50)`. */
+  facetOffset(ref: Ref, offset: number): Query {
+    if (!Number.isInteger(offset) || offset < 0 || offset > MAX_COUNT) {
+      throw new QueryError(
+        `Invalid facet offset for \`${ref.wire}\`: \`${offset}\``,
+      );
+    }
+    return this.chain({
+      facetOffsets: { ...this.facetOffsets, [ref.wire]: offset },
+    });
   }
 
   /** Project matching entities to the given `P` / `G` refs (not a filter). */
@@ -247,6 +342,12 @@ export class Query {
     }
     if (this.facetSort) data.facet_sort = this.facetSort.wire;
     if (Object.keys(this.facetSizes).length) data.facet_size = this.facetSizes;
+    if (this.facetFilters.length) {
+      data.facet_filter = this.facetFilters.map((f) => f.wire);
+    }
+    if (Object.keys(this.facetOffsets).length) {
+      data.facet_offset = this.facetOffsets;
+    }
     if (this.selection.length) {
       data.select = this.selection.map((ref) => ref.wire);
     }
@@ -270,6 +371,10 @@ export class Query {
       ? FacetOrder.fromWire(String(data.facet_sort))
       : null;
     const facetSizes = data.facet_size ?? {};
+    const facetFilters = (data.facet_filter ?? []).map((f: string) =>
+      FacetFilter.fromWire(String(f)),
+    );
+    const facetOffsets = data.facet_offset ?? {};
     return new Query({
       q,
       sort,
@@ -278,7 +383,25 @@ export class Query {
       selection,
       facetSort,
       facetSizes,
+      facetFilters,
+      facetOffsets,
     });
+  }
+
+  /** The facet params: `facet_sort`, `facet_size:`, `facet_filter`, `facet_offset:`. */
+  private facetParams(): Params {
+    const params: Params = {};
+    if (this.facetSort) params.facet_sort = [this.facetSort.wire];
+    for (const [field, size] of Object.entries(this.facetSizes)) {
+      params[`facet_size:${field}`] = [String(size)];
+    }
+    if (this.facetFilters.length) {
+      params.facet_filter = this.facetFilters.map((f) => f.wire);
+    }
+    for (const [field, offset] of Object.entries(this.facetOffsets)) {
+      params[`facet_offset:${field}`] = [String(offset)];
+    }
+    return params;
   }
 
   toParams(): Params {
@@ -286,10 +409,7 @@ export class Query {
     if (this.aggregations.length) {
       Object.assign(params, aggregationsToParams(this.aggregations));
     }
-    if (this.facetSort) params.facet_sort = [this.facetSort.wire];
-    for (const [field, size] of Object.entries(this.facetSizes)) {
-      params[`facet_size:${field}`] = [String(size)];
-    }
+    Object.assign(params, this.facetParams());
     Object.assign(params, selectionToParams(this.selection));
     if (this.sort) {
       const direction = this.sort.ascending ? "asc" : "desc";
@@ -324,23 +444,10 @@ export class Query {
       }
       facetSort = FacetOrder.fromWire(items.facet_sort[0]);
     }
-    const facetSizes: Record<string, number> = {};
-    for (const [key, values] of Object.entries(items)) {
-      if (!key.startsWith("facet_size:")) continue;
-      const field = key.slice("facet_size:".length);
-      if (values.length > 1 || !/^\d+$/.test(values[0])) {
-        throw new QueryError(
-          `Invalid facet size for \`${field}\`: \`${values}\``,
-        );
-      }
-      facetSizes[refFromWire(field).wire] = parseInt(values[0], 10);
-    }
-    let slice: Slice | null = null;
-    if ("limit" in items || "offset" in items) {
-      const offset = parseInt((items.offset ?? ["0"])[0] || "0", 10) || 0;
-      const limit = items.limit ? parseInt(items.limit[0], 10) : null;
-      slice = makeSlice(limit, offset);
-    }
+    const facetFilters = (items.facet_filter ?? []).map((f) =>
+      FacetFilter.fromWire(f),
+    );
+    const slice = makeSlice(count(items, "limit"), count(items, "offset"));
     return new Query({
       q,
       sort,
@@ -348,7 +455,9 @@ export class Query {
       aggregations: aggs,
       selection: paramsToSelection(items),
       facetSort,
-      facetSizes,
+      facetSizes: facetNumbers(items, "facet_size"),
+      facetFilters,
+      facetOffsets: facetNumbers(items, "facet_offset"),
     });
   }
 
@@ -383,10 +492,7 @@ export class Query {
     if (this.aggregations.length) {
       Object.assign(params, aggregationsToParams(this.aggregations));
     }
-    if (this.facetSort) params.facet_sort = [this.facetSort.wire];
-    for (const [field, size] of Object.entries(this.facetSizes)) {
-      params[`facet_size:${field}`] = [String(size)];
-    }
+    Object.assign(params, this.facetParams());
     Object.assign(params, selectionToParams(this.selection));
     if (this.sort) {
       const direction = this.sort.ascending ? "asc" : "desc";

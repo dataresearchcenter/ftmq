@@ -93,6 +93,12 @@ page.facets; // grouped: { year: { values: [{ value, label, count, metrics }], t
 // rank buckets by a metric instead of entity count, and set the bucket count (default 20)
 const ranked = query.orderFacets({ count: M("id"), ascending: true }).facetSize(Year(), 5);
 
+// keep the buckets whose metric passes, and page through them; `total` counts the passing buckets
+const big = query
+  .facetFilter({ count: M("id"), gte: 10 })
+  .facetSize(Year(), 5)
+  .facetOffset(Year(), 5);
+
 // aggregations only: slice to limit 0 (no entities)
 const { facets, metrics } = await api.getEntities(ranked.slice(0, 0));
 ```

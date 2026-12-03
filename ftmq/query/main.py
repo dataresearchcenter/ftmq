@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from itertools import islice
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Self, cast
 
@@ -12,10 +13,12 @@ from ftmq.query.aggregations import (
     A,
     Agg,
     Aggregator,
+    FacetFilter,
     FacetOrder,
     aggregations_from_dict,
     aggregations_to_dict,
     groupers,
+    make_facet_filter,
     make_facet_order,
 )
 from ftmq.query.aleph import (
@@ -39,6 +42,11 @@ from ftmq.types import EntityProxies
 if TYPE_CHECKING:
     from sqlalchemy import Select
 
+# a count on the wire (limit, offset, facet size / offset): ascii digits, few
+# enough to be exact as a javascript number
+COUNT = re.compile(r"[0-9]{1,15}")
+MAX_COUNT = 10**15 - 1
+
 
 def _single(items: dict[str, list[str]], key: str) -> str | None:
     """The one value of a param, `None` if absent."""
@@ -48,6 +56,30 @@ def _single(items: dict[str, list[str]], key: str) -> str | None:
     if len(values) > 1:
         raise QueryError(f"`{key}` takes a single value: `{values}`")
     return values[0]
+
+
+def _count(items: dict[str, list[str]], key: str) -> int | None:
+    """The count a param holds (`limit`, `facet_size:<field>`, ...), `None` if
+    absent or empty."""
+    value = _single(items, key)
+    if not value:
+        return None
+    if not COUNT.fullmatch(value):
+        raise QueryError(f"Invalid `{key}`: `{value}`")
+    return int(value)
+
+
+def _facet_numbers(items: dict[str, list[str]], name: str) -> dict[Ref, int]:
+    """The `<name>:<field>=N` params, e.g. `facet_size:properties.beneficiary=50`."""
+    prefix = f"{name}:"
+    numbers: dict[Ref, int] = {}
+    for key in items:
+        if key.startswith(prefix):
+            number = _count(items, key)
+            if number is None:
+                raise QueryError(f"Invalid `{key}`: no value")
+            numbers[ref_from_wire(key[len(prefix) :])] = number
+    return numbers
 
 
 def _make_slice(limit: int | None, offset: int | None) -> slice | None:
@@ -124,6 +156,9 @@ class Query:
         selection: Iterable[Ref] | None = None,
         facet_sort: FacetOrder | None = None,
         facet_sizes: Mapping[Ref, int] | None = None,
+        facet_filters: Iterable[FacetFilter] | None = None,
+        facet_offsets: Mapping[Ref, int] | None = None,
+        check_facets: bool = True,
     ):
         self.q: Expr | None = q if q is not None else combine(*nodes)
         self.aggregations: set[Agg] = set(aggregations or [])
@@ -131,23 +166,49 @@ class Query:
         self.sort = sort
         self.slice = slice
         self.selection: tuple[Ref, ...] = tuple(sorted(set(selection or ())))
-        if facet_sort is not None and not any(
-            facet_sort.orders(agg) and agg.groups for agg in self.aggregations
-        ):
-            raise QueryError(
-                f"Invalid facet sort: `{facet_sort.wire}` - not a grouped "
-                "aggregation of the query"
-            )
         self.facet_sort = facet_sort
-        facets = groupers(self.aggregations)
         for ref, size in (facet_sizes or {}).items():
-            if ref not in facets:
-                raise QueryError(
-                    f"Invalid facet size: `{ref.wire}` - not a facet of the query"
-                )
-            if not isinstance(size, int) or size < 1:
+            if not isinstance(size, int) or not 1 <= size <= MAX_COUNT:
                 raise QueryError(f"Invalid facet size for `{ref.wire}`: `{size}`")
         self.facet_sizes: dict[Ref, int] = dict(sorted((facet_sizes or {}).items()))
+        self.facet_filters: tuple[FacetFilter, ...] = tuple(
+            sorted(set(facet_filters or ()), key=lambda f: f.wire)
+        )
+        for ref, offset in (facet_offsets or {}).items():
+            valid = isinstance(offset, int) and not isinstance(offset, bool)
+            if not valid or not 0 <= offset <= MAX_COUNT:
+                raise QueryError(f"Invalid facet offset for `{ref.wire}`: `{offset}`")
+        # a zero offset is the default
+        self.facet_offsets: dict[Ref, int] = dict(
+            sorted((r, n) for r, n in (facet_offsets or {}).items() if n)
+        )
+        if check_facets:
+            self._check_facets()
+
+    def _check_facets(self) -> None:
+        """The facet sort, sizes, filters and offsets refer to this query's own
+        grouped aggregations."""
+        grouped = [agg for agg in self.aggregations if agg.groups]
+        order = self.facet_sort
+        if order is not None and not any(order.orders(agg) for agg in grouped):
+            raise QueryError(
+                f"Invalid facet sort: `{order.wire}` - not a grouped "
+                "aggregation of the query"
+            )
+        for f in self.facet_filters:
+            if not any(f.filters(agg) for agg in grouped):
+                raise QueryError(
+                    f"Invalid facet filter: `{f.wire}` - not a grouped "
+                    "aggregation of the query"
+                )
+        facets = groupers(grouped)
+        for label, refs in (("size", self.facet_sizes), ("offset", self.facet_offsets)):
+            for ref in refs:
+                if ref not in facets:
+                    raise QueryError(
+                        f"Invalid facet {label}: `{ref.wire}` - not a facet of "
+                        "the query"
+                    )
 
     def __getitem__(self, value: Any) -> Self:
         """Slice like a list; no negative values or steps.
@@ -197,6 +258,8 @@ class Query:
             selection=self.selection,
             facet_sort=self.facet_sort,
             facet_sizes=self.facet_sizes,
+            facet_filters=self.facet_filters,
+            facet_offsets=self.facet_offsets,
         )
         data.update(kwargs)
         return self.__class__(**data)
@@ -290,6 +353,10 @@ class Query:
             data["facet_sort"] = self.facet_sort.wire
         if self.facet_sizes:
             data["facet_size"] = {r.wire: n for r, n in self.facet_sizes.items()}
+        if self.facet_filters:
+            data["facet_filter"] = [f.wire for f in self.facet_filters]
+        if self.facet_offsets:
+            data["facet_offset"] = {r.wire: n for r, n in self.facet_offsets.items()}
         if self.selection:
             data["select"] = [ref.wire for ref in self.selection]
         return data
@@ -312,6 +379,12 @@ class Query:
         facet_sizes = {
             ref_from_wire(k): v for k, v in (data.get("facet_size") or {}).items()
         }
+        facet_filters = [
+            FacetFilter.from_wire(f) for f in data.get("facet_filter") or []
+        ]
+        facet_offsets = {
+            ref_from_wire(k): v for k, v in (data.get("facet_offset") or {}).items()
+        }
         return cls(
             q=q,
             sort=sort,
@@ -320,13 +393,16 @@ class Query:
             selection=selection,
             facet_sort=facet_sort,
             facet_sizes=facet_sizes,
+            facet_filters=facet_filters,
+            facet_offsets=facet_offsets,
         )
 
     def to_params(self) -> dict[str, list[str]]:
         """Serialize to an Aleph-style param dict.
 
         Keys: `filter:` / `exclude:` / `empty:`, the aggregation keys (`metric:`,
-        `facet`, `facet_sort`, `facet_size:`), `select`, `sort`, `limit`, `offset`.
+        `facet`, `facet_sort`, `facet_size:`, `facet_filter`, `facet_offset:`),
+        `select`, `sort`, `limit`, `offset`.
 
         Raises:
             QueryError: For a query outside the flat Aleph subset (cross-field
@@ -339,6 +415,10 @@ class Query:
             params["facet_sort"] = [self.facet_sort.wire]
         for ref, size in self.facet_sizes.items():
             params[f"facet_size:{ref.wire}"] = [str(size)]
+        if self.facet_filters:
+            params["facet_filter"] = [f.wire for f in self.facet_filters]
+        for ref, offset in self.facet_offsets.items():
+            params[f"facet_offset:{ref.wire}"] = [str(offset)]
         if self.selection:
             params["select"] = [ref.wire for ref in self.selection]
         if self.sort:
@@ -352,8 +432,18 @@ class Query:
         return params
 
     @classmethod
-    def from_params(cls, args: Any) -> Self:
-        """Build a `Query` from an Aleph-style param dict / MultiDict."""
+    def from_params(cls, args: Any, check_facets: bool = True) -> Self:
+        """Build a `Query` from an Aleph-style param dict / MultiDict.
+
+        Args:
+            args: The params.
+            check_facets: Whether the facet params have to refer to the params'
+                own aggregations; `False` for a query whose aggregations are
+                merged in afterwards (any change to it checks them).
+
+        Returns:
+            The `Query`.
+        """
         items = normalize_multidict(args)
         q = params_to_expr(items)
         aggregations = params_to_aggregations(items) or None
@@ -364,16 +454,10 @@ class Query:
         facet_sort = None
         if value := _single(items, "facet_sort"):
             facet_sort = FacetOrder.from_wire(value)
-        facet_sizes: dict[Ref, int] = {}
-        for key in items:
-            if key.startswith("facet_size:"):
-                size = _single(items, key) or ""
-                if not size.isdigit():
-                    raise QueryError(f"Invalid facet size for `{key}`: `{size}`")
-                facet_sizes[ref_from_wire(key[len("facet_size:") :])] = int(size)
-        offset = int(_single(items, "offset") or 0)
-        limit = _single(items, "limit")
-        slice_ = _make_slice(int(limit) if limit else None, offset)
+        facet_filters = [
+            FacetFilter.from_wire(f) for f in items.get("facet_filter", [])
+        ]
+        slice_ = _make_slice(_count(items, "limit"), _count(items, "offset"))
         return cls(
             q=q,
             sort=sort,
@@ -381,7 +465,10 @@ class Query:
             aggregations=aggregations,
             selection=[ref_from_wire(f) for f in items.get("select", [])],
             facet_sort=facet_sort,
-            facet_sizes=facet_sizes,
+            facet_sizes=_facet_numbers(items, "facet_size"),
+            facet_filters=facet_filters,
+            facet_offsets=_facet_numbers(items, "facet_offset"),
+            check_facets=check_facets,
         )
 
     def to_string(self) -> str:
@@ -389,9 +476,17 @@ class Query:
         return params_to_string(self.to_params())
 
     @classmethod
-    def from_string(cls, value: str) -> Self:
-        """Build a `Query` from an Aleph URL query string."""
-        return cls.from_params(string_to_params(value))
+    def from_string(cls, value: str, check_facets: bool = True) -> Self:
+        """Build a `Query` from an Aleph URL query string.
+
+        Args:
+            value: The query string.
+            check_facets: See [`from_params`][ftmq.Query.from_params].
+
+        Returns:
+            The `Query`.
+        """
+        return cls.from_params(string_to_params(value), check_facets)
 
     @classmethod
     def from_rql(cls, value: str) -> Self:
@@ -508,6 +603,67 @@ class Query:
         """The number of buckets the facet `ref` returns."""
         return self.facet_sizes.get(ref, DEFAULT_FACET_SIZE)
 
+    def facet_filter(
+        self,
+        *,
+        gt: int | float | str | None = None,
+        gte: int | float | str | None = None,
+        lt: int | float | str | None = None,
+        lte: int | float | str | None = None,
+        **func: Ref,
+    ) -> Self:
+        """Keep the facet buckets whose grouped metric passes the given bounds.
+
+        Applies to every facet grouping the metric; chained calls AND together.
+        A facet's `total` then counts the passing buckets.
+
+        Example:
+            ```python
+            q = Query().where(M(schema="Payment")).aggregate(
+                A(sum=P("amountEur"), by=P("beneficiary"))
+            )
+            q = q.facet_filter(sum=P("amountEur"), gte=1_000_000, lt=5_000_000)
+            ```
+
+        Args:
+            gt: Keep buckets whose metric is greater than this.
+            gte: Keep buckets whose metric is at least this.
+            lt: Keep buckets whose metric is less than this.
+            lte: Keep buckets whose metric is at most this.
+            **func: Exactly one `func=<ref>` pair of a grouped aggregation.
+
+        Returns:
+            The updated `Query` instance.
+        """
+        if len(func) != 1:
+            raise QueryError("Facet filter takes exactly one `func=<ref>` pair")
+        [(name, ref)] = func.items()
+        bounds = {"gt": gt, "gte": gte, "lt": lt, "lte": lte}
+        filters = [
+            make_facet_filter(name, ref, op, value)
+            for op, value in bounds.items()
+            if value is not None
+        ]
+        if not filters:
+            raise QueryError("Facet filter takes a bound: `gt`, `gte`, `lt` or `lte`")
+        return self._chain(facet_filters={*self.facet_filters, *filters})
+
+    def facet_offset(self, ref: Ref, offset: int) -> Self:
+        """Skip the first (ranked) buckets of a facet, to page through it.
+
+        Args:
+            ref: A facet of the query, e.g. `P("beneficiary")`.
+            offset: The number of buckets to skip.
+
+        Returns:
+            The updated `Query` instance.
+        """
+        return self._chain(facet_offsets={**self.facet_offsets, ref: offset})
+
+    def get_facet_offset(self, ref: Ref) -> int:
+        """The number of buckets the facet `ref` skips."""
+        return self.facet_offsets.get(ref, 0)
+
     def select(self, *refs: Ref) -> Self:
         """Restrict which properties the matching entities are read with.
 
@@ -560,7 +716,13 @@ class Query:
         Returns:
             The [`Aggregator`][ftmq.query.aggregations.Aggregator].
         """
-        return Aggregator(self.aggregations, self.facet_sizes, self.facet_sort)
+        return Aggregator(
+            self.aggregations,
+            self.facet_sizes,
+            self.facet_sort,
+            self.facet_filters,
+            self.facet_offsets,
+        )
 
     def apply(self, entity: EntityProxy) -> bool:
         """Whether an entity matches the filter tree."""

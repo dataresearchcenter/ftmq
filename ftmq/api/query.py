@@ -7,7 +7,7 @@ from fastapi import Query as QueryField
 
 from ftmq.api.settings import settings
 from ftmq.api.store import get_catalog
-from ftmq.query import Query, QueryError
+from ftmq.query import Query
 
 
 @dataclass(frozen=True)
@@ -44,21 +44,18 @@ def build_query(request: Request, authenticated: bool | None = False) -> Query:
 
     The params are parsed via [`Query.from_params`][ftmq.Query.from_params]; an
     optional `rql=` param ([`Query.from_rql`][ftmq.Query.from_rql]) replaces the
-    filter tree (and the aggregations / projection, if it carries any). Unless
-    authenticated, the limit is capped to `settings.default_limit` and each facet
-    size to `settings.max_facet_size`.
+    filter tree (and the aggregations / projection, if it carries any); the
+    facet params may refer to its aggregations. Unless authenticated, the limit
+    is capped to `settings.default_limit` and each facet size to
+    `settings.max_facet_size`.
 
     Raises:
         HTTPException: 422 for a dataset not in the catalog.
         QueryError: For an invalid field, value, page or RQL string.
     """
     params = params_from_request(request)
-    for key in ("limit", "offset"):
-        for value in params.get(key, []):
-            # a negative page would slice from the end, past the public limit
-            if value and not value.isdecimal():
-                raise QueryError(f"Invalid {key}: `{value}`")
-    q = Query.from_params(params)
+    # the facet params are checked once the `rql=` aggregations are merged in
+    q = Query.from_params(params, check_facets=False)
     rql = params.get("rql")
     if rql:
         rql_q = Query.from_rql(rql[0])
