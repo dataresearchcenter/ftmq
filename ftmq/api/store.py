@@ -1,14 +1,20 @@
+from collections.abc import Iterable, Iterator
 from functools import cache
+from threading import Lock
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from anystore.logging import get_logger
 from fastapi import HTTPException
+from followthemoney import StatementEntity
 
 from ftmq.api.settings import settings
 from ftmq.model import Catalog, Dataset
+from ftmq.network import Network, Projection
+from ftmq.query import M, Query
 from ftmq.store import Store
 from ftmq.store import get_store as _get_store
 from ftmq.store.base import View, get_linker
+from ftmq.store.sql import SQLQueryView
 from ftmq.types import Entity
 from ftmq.util import get_dehydrated_entity, get_featured_entity
 
@@ -16,6 +22,9 @@ if TYPE_CHECKING:
     from ftmq.api.query import RetrieveParams
 
 log = get_logger(__name__)
+
+# ids per `IN (...)` list: databases cap the variables of a statement
+ENTITIES_BATCH = 500
 
 
 def get_store_datasets() -> set[str]:
@@ -91,6 +100,66 @@ def get_entity(entity_id: str, params: "RetrieveParams") -> Entity:
     if proxy is None:
         raise HTTPException(404, detail=[f"Entity `{entity_id}` not found."])
     return shape(proxy, params)
+
+
+def get_entities(ids: Iterable[str]) -> list[StatementEntity]:
+    """The dehydrated entities of the given canonical ids, where the view has one."""
+    view = get_view()
+    ids = sorted(set(ids))
+    if not isinstance(view, SQLQueryView):
+        # by id: a filter would read every entity of the store
+        found = [view.get_entity(id_) for id_ in ids]
+        return [get_dehydrated_entity(e) for e in found if e is not None]
+    entities: list[StatementEntity] = []
+    for i in range(0, len(ids), ENTITIES_BATCH):
+        query = Query().where(M(canonical_id__in=ids[i : i + ENTITIES_BATCH]))
+        entities.extend(get_dehydrated_entity(e) for e in view.query(query))
+    return entities
+
+
+_network_lock = Lock()
+
+
+@cache
+def _get_network() -> Network:
+    if settings.network_uri:
+        return Network.load(settings.network_uri)
+    return Network.from_view(get_view())
+
+
+def get_network() -> Network:
+    """The network of the store's Interval entities, loaded or built once."""
+    with _network_lock:
+        return _get_network()
+
+
+def get_interval_ids(query: Query) -> Iterator[str]:
+    """The ids of the Interval entities matching a query."""
+    view = get_view()
+    query = query.where(M(schemata="Interval"))
+    if isinstance(view, SQLQueryView):
+        for row in view.store._execute(view._sql(query).canonical_ids):
+            yield row[0]
+    else:
+        for entity in view.query(query):
+            yield str(entity.id)
+
+
+def get_projection(query: Query, via: tuple[str, str]) -> Projection:
+    """The network projection over two slots, of the intervals matching a query.
+
+    Raises:
+        QueryError: For an unknown slot.
+    """
+    network = get_network()
+    for slot in via:
+        # reject an unknown slot before the id query
+        network.get_slot(slot)
+    mask = None
+    if query.q is not None:
+        # the filter tree only: every matching interval, not a page of them
+        mask = network.mask(get_interval_ids(Query(q=query.q)))
+    return network.project(via, mask)
 
 
 # cache at boot time

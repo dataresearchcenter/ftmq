@@ -51,7 +51,7 @@ def build_query(request: Request, authenticated: bool | None = False) -> Query:
 
     Raises:
         HTTPException: 422 for a dataset not in the catalog.
-        QueryError: For an invalid field, value or RQL string.
+        QueryError: For an invalid field, value, page or RQL string.
     """
     params = params_from_request(request)
     # the facet params are checked once the `rql=` aggregations are merged in

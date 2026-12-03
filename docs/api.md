@@ -130,6 +130,9 @@ The dataset list is fixed at process start: a new dataset needs its data loaded 
 | `/entities` | Entity lists, aggregations, and full-text search (`?q=`) |
 | `/entities/{entity_id}` | Entity detail (307 redirect for merged entities) |
 | `/autocomplete` | Name autocomplete via `ftmq.search` |
+| `/network/neighbors/{entity_id}` | The entities that share the most with an entity (see [networks](#networks)) |
+| `/network/pairs` | The pairs of entities that share the most |
+| `/network/ego/{entity_id}` | An entity, its top neighbors and the links among them |
 
 ## Query dialect
 
@@ -224,6 +227,29 @@ Response flags: `nested` (inline adjacent entities), `featured`, `dehydrate`, `d
 
 `/similar` is removed; `/aggregate` and `/search` are merged into `/entities` (aggregation params, `?q=<term>`). Pagination urls use `offset`.
 
+## Networks
+
+`/network/neighbors/{entity_id}`, `/network/pairs` and `/network/ego/{entity_id}` rank the entities that share the most, over a projection of the store's [network](./network.md). `via=<slot>,<slot>` picks the two slots (`<schema>:<property>`); with a single edge `filter:schema` (e.g. `filter:schema=Payment`) it defaults to the schema's source and target. The `/entities` filters select the intervals the links are made of, `limit` / `offset` page the results. The organizations that share the most projects with `org-a`, without the participations in the role "Responsible department":
+
+```bash
+curl -s "localhost:8000/network/neighbors/org-a?via=ProjectParticipant:participant,ProjectParticipant:project&filter:schema=ProjectParticipant&exclude:properties.role=Responsible+department&limit=10"
+```
+
+```json
+{
+  "via": ["ProjectParticipant:participant", "ProjectParticipant:project"],
+  "results": [{ "source": "org-a", "target": "org-b", "count": 12, "shared": ["project-1", "..."] }],
+  "entities": { "org-a": { "id": "org-a", "caption": "...", "schema": "Company", "properties": {} }, "org-b": { "...": "..." } },
+  "total": 166,
+  "limit": 10,
+  "offset": 0
+}
+```
+
+`count` is the number of shared entities and `shared` holds the first of their ids; `entities` holds the linked entities (dehydrated), not the shared ones; an id the store has no entity for (a dangling reference) is missing from it. The ego network (`size=`) returns the entity, its top neighbors and every link among them, without `shared` and paging. `/network/pairs` returns a 400 for a network too dense to rank all pairs (`FTMQ_API_NETWORK_MAX_PAIRS` candidate pairs): narrow its filter. `sort`, `select` and the aggregation params are ignored. An unknown slot is a 400, an entity that is not in the network a 404.
+
+Each worker loads the network on its first network request: from a directory built with `ftmq network build` (`FTMQ_API_NETWORK_URI`), in about 0.15 s and 50 MB for 676k cells, or else built from the store, which takes seconds and the memory of a full store read per worker. Each request with a filter then costs an id query for the matching intervals (under a second for 110k intervals on a lake store); the projection and its ranking are computed per request, in milliseconds (about 150 ms and 60 MB per million pairs for `/network/pairs`), and only the response is cached (`FTMQ_API_USE_CACHE`). With `FTMQ_API_RESOLVER_URI`, build the network with the same `--resolver-uri`. Rebuild the network directory together with the store, and restart the api.
+
 ## Settings
 
 Environment variables use the `FTMQ_API_` prefix (see [`Settings`][ftmq.api.settings.Settings]):
@@ -237,6 +263,10 @@ Environment variables use the `FTMQ_API_` prefix (see [`Settings`][ftmq.api.sett
 - `FTMQ_API_MIN_SEARCH_LENGTH`, `FTMQ_API_ALLOWED_ORIGIN`
 - `FTMQ_API_INFO_TITLE` / `FTMQ_API_INFO_DESCRIPTION_URI` - ReDoc landing page
 - `FTMQ_SEARCH_URI` - the search store (defaults to the nomenklatura database when it is sqlite)
+- `FTMQ_API_NETWORK_URI` - a [network](./network.md) directory (`ftmq network build`), as a local path or any anystore uri; unset, each worker builds the network from the store
+- `FTMQ_API_NETWORK_SHARED` - shared ids per network link, default 10
+- `FTMQ_API_NETWORK_EGO_SIZE` - default and public maximum ego network size, default 25
+- `FTMQ_API_NETWORK_MAX_PAIRS` - candidate pairs `/network/pairs` ranks at most, default 1,000,000
 
 Deduplication: the resolver maps a requested id to its canonical one, so `/entities/{referent_id}` serves the merged entity. It does **not** merge the data: the store's statements must already carry the canonical id (see [merged entities](./stores.md#merged-entities-resolver-linker)). Against an unresolved store only id lookups work; filters, counts, aggregations and search return the cluster members separately.
 

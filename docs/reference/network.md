@@ -1,0 +1,3 @@
+# `ftmq.network`
+
+::: ftmq.network

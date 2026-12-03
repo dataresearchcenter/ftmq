@@ -6260,4 +6260,4 @@ sql = ["sqlalchemy"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.15"
-content-hash = "482e9d5c2dba8d3ef7b88a05b17a7fa18d3ccc7f3646321b8ef02653c43d75fa"
+content-hash = "30eeef12c09c5c3a5661b6c537b19455072558a5619bed60e2699b389e3c05c2"

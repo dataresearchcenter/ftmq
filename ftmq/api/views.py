@@ -1,26 +1,40 @@
 from functools import cache
 
 from anystore.decorators import anycache
-from anystore.store import Store, get_store
+from anystore.store import Store
+from anystore.store import get_store as get_anystore
 from anystore.util import make_data_checksum
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from ftmq.api.query import RetrieveParams, build_query
+from ftmq.api.query import RetrieveParams, build_query, params_from_request
 from ftmq.api.serialize import (
     AutocompleteResponse,
     EntitiesResponse,
     EntityResponse,
+    NetworkPage,
+    NetworkResponse,
     with_bucket_counts,
 )
 from ftmq.api.settings import settings
-from ftmq.api.store import get_catalog, get_dataset, get_entity, get_view, shape
+from ftmq.api.store import (
+    get_catalog,
+    get_dataset,
+    get_entities,
+    get_entity,
+    get_network,
+    get_projection,
+    get_store,
+    get_view,
+    shape,
+)
 from ftmq.model import Catalog, Dataset
-from ftmq.query import QueryError
+from ftmq.network import Link, Projection, edge_slots
+from ftmq.query import Query, QueryError
 from ftmq.search.store import get_store as get_search_store
 from ftmq.store.base import View
 from ftmq.types import Entity
-from ftmq.util import get_dehydrated_entity
+from ftmq.util import get_dehydrated_entity, must_str
 
 
 def get_cache_key(request: Request, *args, **kwargs) -> str | None:
@@ -32,7 +46,7 @@ def get_cache_key(request: Request, *args, **kwargs) -> str | None:
 
 @cache
 def get_cache() -> Store:
-    return get_store(**settings.cache.model_dump())
+    return get_anystore(**settings.cache.model_dump())
 
 
 def get_nested(view: View, entities: list[Entity], params: RetrieveParams) -> list:
@@ -132,3 +146,121 @@ def autocomplete(request: Request, q: str) -> AutocompleteResponse:
         raise HTTPException(400, [f"Invalid search query: `{q}`"])
     store = get_search_store()
     return AutocompleteResponse(candidates=store.autocomplete(q))
+
+
+def get_via(request: Request, via: str | None) -> tuple[str, str]:
+    """The two slots of a network request: `via=<slot>,<slot>`, or else the edge
+    schema of a single `filter:schema`."""
+    if via:
+        slots = via.split(",")
+        if len(slots) != 2:
+            raise HTTPException(400, [f"Invalid via: `{via}` - need two slots"])
+        return slots[0], slots[1]
+    schemata = params_from_request(request).get("filter:schema", [])
+    if len(schemata) == 1:
+        try:
+            return edge_slots(schemata[0])
+        except ValueError:
+            pass
+    raise HTTPException(
+        400,
+        [
+            "Missing `via=<slot>,<slot>`, e.g. "
+            "`via=ProjectParticipant:participant,ProjectParticipant:project`"
+        ],
+    )
+
+
+def get_network_projection(
+    request: Request, via: str | None, authenticated: bool | None
+) -> tuple[Query, tuple[str, str], Projection]:
+    try:
+        query = build_query(request, authenticated)
+        slots = get_via(request, via)
+        return query, slots, get_projection(query, slots)
+    except QueryError as e:
+        raise HTTPException(400, detail=[str(e)])
+
+
+def get_node(entity_id: str) -> str:
+    """The canonical id of a thing in the network."""
+    node = get_store().linker.get_canonical(entity_id)
+    try:
+        get_network().get_thing(node)
+    except KeyError:
+        raise HTTPException(404, detail=[f"Entity `{entity_id}` not in the network."])
+    return node
+
+
+def get_link_entities(links: list[Link], *ids: str) -> dict[str, EntityResponse]:
+    ids_ = {*ids, *(link.source for link in links), *(link.target for link in links)}
+    return {must_str(e.id): EntityResponse.from_proxy(e) for e in get_entities(ids_)}
+
+
+@anycache(store=get_cache(), key_func=get_cache_key, model=NetworkPage)
+def network_neighbors(
+    request: Request,
+    entity_id: str,
+    via: str | None = None,
+    authenticated: bool | None = False,
+) -> NetworkPage:
+    node = get_node(entity_id)
+    query, slots, projection = get_network_projection(request, via, authenticated)
+    offset = query.offset or 0
+    page = projection.neighbors(node, query.limit, offset, settings.network_shared)
+    return NetworkPage(
+        via=list(slots),
+        results=page.results,
+        entities=get_link_entities(page.results, node),
+        total=page.total,
+        limit=query.limit or 0,
+        offset=offset,
+    )
+
+
+@anycache(store=get_cache(), key_func=get_cache_key, model=NetworkPage)
+def network_pairs(
+    request: Request,
+    via: str | None = None,
+    authenticated: bool | None = False,
+) -> NetworkPage:
+    query, slots, projection = get_network_projection(request, via, authenticated)
+    offset = query.offset or 0
+    try:
+        page = projection.pairs(
+            query.limit,
+            offset,
+            settings.network_shared,
+            max_pairs=settings.network_max_pairs,
+        )
+    except QueryError as e:
+        raise HTTPException(400, detail=[str(e)])
+    return NetworkPage(
+        via=list(slots),
+        results=page.results,
+        entities=get_link_entities(page.results),
+        total=page.total,
+        limit=query.limit or 0,
+        offset=offset,
+    )
+
+
+@anycache(store=get_cache(), key_func=get_cache_key, model=NetworkResponse)
+def network_ego(
+    request: Request,
+    entity_id: str,
+    via: str | None = None,
+    size: int | None = None,
+    authenticated: bool | None = False,
+) -> NetworkResponse:
+    node = get_node(entity_id)
+    _, slots, projection = get_network_projection(request, via, authenticated)
+    size = settings.network_ego_size if size is None else size
+    if not authenticated:
+        size = min(size, settings.network_ego_size)
+    results = projection.ego(node, size)
+    return NetworkResponse(
+        via=list(slots),
+        results=results,
+        entities=get_link_entities(results, node),
+    )

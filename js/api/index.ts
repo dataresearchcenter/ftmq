@@ -5,6 +5,9 @@ import type { ICatalog, IDataset } from "./model.js";
 import type {
   IAutocompleteResult,
   IEntitiesResult,
+  INetworkPage,
+  INetworkParams,
+  INetworkResult,
   IRetrieveParams,
 } from "./types.js";
 import { clampLimit } from "./util.js";
@@ -12,6 +15,13 @@ import { clampLimit } from "./util.js";
 type ApiError = {
   detail: string[];
 };
+
+// non-query request params, as sent
+type IRequestParams = IRetrieveParams | { via?: string; size?: number };
+
+function networkParams(params: INetworkParams): IRequestParams {
+  return { via: params.via?.join(","), size: params.size };
+}
 
 export * from "./model.js";
 export * from "./types.js";
@@ -76,6 +86,37 @@ export default class Api {
     return await this.get("autocomplete", opts, undefined, { q });
   }
 
+  /** Entities that share the most with an entity; the query filters the intervals. */
+  async getNeighbors(
+    id: string,
+    query: Query = new Query(),
+    params: INetworkParams = {},
+    opts: RequestInit = {},
+  ): Promise<INetworkPage> {
+    const path = `network/neighbors/${id}`;
+    return await this.get(path, opts, query, networkParams(params));
+  }
+
+  /** Pairs of entities that share the most; the query filters the intervals. */
+  async getPairs(
+    query: Query = new Query(),
+    params: INetworkParams = {},
+    opts: RequestInit = {},
+  ): Promise<INetworkPage> {
+    return await this.get("network/pairs", opts, query, networkParams(params));
+  }
+
+  /** An entity, its top neighbors and the links among them. */
+  async getEgoNetwork(
+    id: string,
+    query: Query = new Query(),
+    params: INetworkParams = {},
+    opts: RequestInit = {},
+  ): Promise<INetworkResult> {
+    const path = `network/ego/${id}`;
+    return await this.get(path, opts, query, networkParams(params));
+  }
+
   onNotFound(error: ApiError): any {
     const errorMsg = error.detail.join("; ");
     console.log("404 NOT FOUND", errorMsg);
@@ -91,7 +132,7 @@ export default class Api {
   // the query (see `Query.toRequestParams`), retrieve params and api key
   private params(
     query?: Query,
-    retrieve: IRetrieveParams = {},
+    retrieve: IRequestParams = {},
   ): URLSearchParams {
     let params = new URLSearchParams();
     if (query) {
@@ -112,7 +153,7 @@ export default class Api {
     path: string,
     opts: RequestInit = {},
     query?: Query,
-    retrieve: IRetrieveParams = {},
+    retrieve: IRequestParams = {},
   ): Promise<any> {
     const url = `${this.endpoint}/${path}?${this.params(query, retrieve)}`;
     const res = await fetch(url, opts);
