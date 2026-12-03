@@ -183,9 +183,11 @@ class EntitiesResponse(BaseModel):
             query_q=query_q,
             stats=stats,
             filters=build_filters(query),
-            facets=build_facets(aggregations, query) if aggregations else {},
-            metrics=build_metrics(aggregations, query) if aggregations else {},
         )
+        if aggregations is not None:
+            # computed but empty still reports each facet, without buckets
+            response.facets = build_facets(aggregations, query)
+            response.metrics = build_metrics(aggregations, query)
         if limit:
             page = request.url.include_query_params
             if offset > 0:

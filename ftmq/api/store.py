@@ -6,20 +6,19 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 import orjson
 from anystore.interface import Loader
 from anystore.logging import get_logger
-from anystore.logic.uri import join_uri
 from anystore.store import get_store as get_anystore
 from fastapi import HTTPException
-from followthemoney import Statement, StatementEntity
+from followthemoney import Statement, StatementEntity, ValueEntity
 
 from ftmq.api.settings import settings
 from ftmq.model import Catalog, Dataset
 from ftmq.network import Network, Projection
 from ftmq.query import M, Query
+from ftmq.query.leaves import EntityIdLeaf, IdLeaf
 from ftmq.store import Store
 from ftmq.store import get_store as _get_store
 from ftmq.store.base import View, get_linker
 from ftmq.store.sql import SQLQueryView
-from ftmq.types import Entity
 from ftmq.util import get_dehydrated_entity, get_featured_entity, must_str
 
 if TYPE_CHECKING:
@@ -81,7 +80,9 @@ def get_store(dataset: str | None = None) -> Store:
     return _get_store(uri=settings.store_uri, dataset=dataset, linker=linker)
 
 
-def shape(proxy: Entity, params: "RetrieveParams") -> Entity:
+def shape(
+    proxy: StatementEntity, params: "RetrieveParams"
+) -> StatementEntity | ValueEntity:
     """Dehydrate an entity, or reduce it to its featured properties, as asked."""
     if params.dehydrate:
         return get_dehydrated_entity(proxy)
@@ -119,21 +120,27 @@ def _dump_entity(entity: StatementEntity) -> bytes:
 
 
 def _load_entity(data: bytes) -> StatementEntity:
+    store = get_store()
     statements = (Statement.from_dict(stmt) for stmt in orjson.loads(data))
-    return StatementEntity.from_statements(get_store().dataset, statements)
+    entity = StatementEntity.from_statements(store.dataset, statements)
+    if entity.id is not None:
+        # as `Store.assemble`: the linker knows referents the statements don't
+        entity.extra_referents.update(store.linker.get_referents(entity.id))
+    return entity
 
 
 @cache
 def get_loader() -> Loader:
     """Entities by canonical id, cached per request (`LoaderScope`) and, with
-    `use_cache`, in the `loader` sub-store of the api cache."""
+    `use_cache`, under the `loader/` prefix of the api cache."""
     store = None
     if settings.use_cache:
-        uri = join_uri(settings.cache.uri, "loader")
-        store = get_anystore(**{**settings.cache.model_dump(), "uri": uri})
+        store = get_anystore(**settings.cache.model_dump())
     loader = Loader(store)
     loader.register(
         StatementEntity,
+        # a key prefix, not a sub-path of the cache uri: a sql uri has none
+        namespace="loader/StatementEntity",
         fetch_many=_fetch_entities,
         serialize=_dump_entity,
         deserialize=_load_entity,
@@ -141,7 +148,9 @@ def get_loader() -> Loader:
     return loader
 
 
-def get_entity(entity_id: str, params: "RetrieveParams") -> Entity:
+def get_entity(
+    entity_id: str, params: "RetrieveParams"
+) -> StatementEntity | ValueEntity:
     """The entity by id, or by a referent id the store's linker resolves."""
     # the statements of a resolved store carry the canonical id
     loader = get_loader()
@@ -152,7 +161,39 @@ def get_entity(entity_id: str, params: "RetrieveParams") -> Entity:
     return shape(proxy, params)
 
 
-def get_entities(ids: Iterable[str]) -> list[StatementEntity]:
+def get_lookup_ids(query: Query) -> list[str] | None:
+    """The canonical ids a query only looks up (`filter:id=`), in the order the
+    store pages them; `None` for any other query."""
+    root = query.q
+    if root is None or query.aggregations or query.sort or query.selection:
+        return None
+    if root.negated or len(root.children) != 1:
+        return None
+    leaf = root.children[0]
+    # an `entity_id` is a referent, not the canonical id
+    if not isinstance(leaf, IdLeaf) or isinstance(leaf, EntityIdLeaf):
+        return None
+    if leaf.comparator == "eq":
+        return [leaf.value]
+    if leaf.comparator == "in":
+        return sorted(leaf.value)
+    return None
+
+
+def get_existing_ids(ids: list[str]) -> list[str]:
+    """Those of the given canonical ids the view has an entity for, in their order."""
+    view = get_view()
+    if not isinstance(view, SQLQueryView):
+        return [id_ for id_ in ids if view.has_entity(id_)]
+    found: set[str] = set()
+    for i in range(0, len(ids), ENTITIES_BATCH):
+        query = Query().where(M(canonical_id__in=ids[i : i + ENTITIES_BATCH]))
+        rows = view.store._execute(view._sql(query).canonical_ids)
+        found.update(row[0] for row in rows)
+    return [id_ for id_ in ids if id_ in found]
+
+
+def get_entities(ids: Iterable[str]) -> list[ValueEntity]:
     """The dehydrated entities of the given canonical ids, where the view has one."""
     found = get_loader().get_many(StatementEntity, sorted(set(ids)))
     return [get_dehydrated_entity(e) for e in found.values()]

@@ -1,5 +1,6 @@
 from collections import defaultdict
 from decimal import Decimal
+from functools import cached_property
 
 from anystore.util import clean_dict
 from followthemoney import model
@@ -30,6 +31,14 @@ def clean_agg_value(value: str | Decimal) -> str | float | int | None:
 class SQLQueryView(View, nk.SQLView):
     store: "SQLStore"
 
+    @cached_property
+    def _spans_store(self) -> bool:
+        """Whether the view's scope holds every dataset of a store spanning all
+        of its datasets, so the scope filters nothing."""
+        if not self.store._implicit_scope:
+            return False
+        return set(self.dataset_names) >= set(self.store.scope.leaf_names)
+
     def _sql(self, query: Query) -> Sql:
         # the scope is an entity-level conjunct: out-of-scope datasets match nothing
         source = self.store.source
@@ -39,7 +48,8 @@ class SQLQueryView(View, nk.SQLView):
             if source.base_filter is not None:
                 rows = and_(source.base_filter, rows)
             source = SqlSource(source.table, source.id_column, source.prune, rows)
-        return Sql(query, source, scope=self.dataset_names)
+        scope = None if self._spans_store else self.dataset_names
+        return Sql(query, source, scope=scope)
 
     def query(self, query: Query | None = None) -> StatementEntities:
         if query:

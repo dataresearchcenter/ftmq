@@ -220,6 +220,22 @@ class StorageSettings(BaseSettings):
 storage_settings = StorageSettings()
 
 
+class DuckDBSettings(BaseSettings):
+    """Resources of a lake store's duckdb connection, read from `FTMQ_DUCKDB_`
+    prefixed environment variables. Unset, duckdb takes every core and 80% of
+    the memory it sees, in each process."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="ftmq_duckdb_", env_file=".env", extra="ignore"
+    )
+
+    threads: int | None = None
+    """Threads per connection"""
+
+    memory_limit: str | None = None
+    """Memory limit per connection, e.g. `2GB`"""
+
+
 @cache
 def storage_options() -> SDict:
     return clean_dict(
@@ -416,9 +432,11 @@ class LakeStore(SQLStore):
     @cached_property
     def _duckdb(self) -> duckdb.DuckDBPyConnection:
         """The shared duckdb connection (UTC, views registered); query via `cursor`."""
+        resources = DuckDBSettings().model_dump(exclude_none=True)
         config = {
             "autoinstall_known_extensions": "true",
             "autoload_known_extensions": "true",
+            **{key: str(value) for key, value in resources.items()},
             **self._duckdb_config,
         }
         con = duckdb.connect(":memory:", config=config)
