@@ -164,6 +164,16 @@ def entities(
         ?metric:sum=properties.amountEur&facet=properties.beneficiary
         &facet_sort=sum:properties.amountEur&facet_size:properties.beneficiary=5
 
+    `facet_filter=<func>:<field>:<op>:<value>` (`gt`, `gte`, `lt`, `lte`;
+    repeatable, ANDed) keeps the buckets whose grouped metric passes, and the
+    facet's `total` counts those. `facet_offset:<field>=N` skips the first N
+    ranked buckets, to page through a facet:
+
+        ?filter:schema=Payment&metric:sum=properties.amountEur
+        &facet=properties.beneficiary&facet_sort=sum:properties.amountEur
+        &facet_filter=sum:properties.amountEur:gte:1000000
+        &facet_size:properties.beneficiary=50&facet_offset:properties.beneficiary=50
+
     `limit=0` returns only the aggregations (plus `total` / `stats`):
 
         ?filter:schema=Payment&metric:sum=properties.amountEur&limit=0

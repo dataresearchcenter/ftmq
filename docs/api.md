@@ -159,13 +159,19 @@ Aggregations ride on the entities query: `metric:<func>=<field>`, grouped by `fa
 
 `metric:` and `facet` use the `filter:` field spelling (`properties.<name>`, `group.<name>`, `context.<name>`, bare meta fields and `year`), and the response keys metrics the same way. A bare `facet` groups an entity count: `?facet=group.countries` is short for `?metric:count=id&facet=group.countries`, and `metric:count=id` equals the response `total`.
 
-Each facet bucket carries its entity `count` and the requested metrics under `metrics` (`{field: {func: value}}`). Buckets are ranked by entity count, or by a metric with `facet_sort=<func>:<field>[:asc]` (descending by default). Each facet returns its top 20 buckets, or `facet_size:<field>=N` (at most `FTMQ_API_MAX_FACET_SIZE`, 50, unless the request carries the `api_key`); the facet's `total` counts all its distinct values.
+Each facet bucket carries its entity `count` and the requested metrics under `metrics` (`{field: {func: value}}`). Buckets are ranked by entity count, or by a metric with `facet_sort=<func>:<field>[:asc]` (descending by default, buckets without that metric last). Each facet returns its top 20 buckets, or `facet_size:<field>=N` (at most `FTMQ_API_MAX_FACET_SIZE`, 50, unless the request carries the `api_key`); the facet's `total` counts all its distinct values.
 
 ```bash
 /entities?filter:schema=Payment&metric:sum=properties.amountEur&facet=properties.beneficiary&facet_sort=sum:properties.amountEur&limit=0
 ```
 
-For nested trees (a cross-field `OR`, a negated group) pass an [RQL](./query.md#rql) string via `rql=`. It overrides the flat filter params and can carry aggregations; `sort` / `limit` / `offset` still apply:
+`facet_filter=<func>:<field>:<op>:<value>` keeps the buckets whose grouped metric passes (`gt`, `gte`, `lt`, `lte`; repeatable, ANDed), and the facet's `total` then counts the passing buckets. `facet_offset:<field>=N` skips the first N ranked buckets, so together with `facet_size` it pages through a facet. A page past the end returns `values: []` with the `total`. The beneficiaries that received at least a million from one programme, 50 per page:
+
+```bash
+/entities?filter:schema=Payment&filter:dataset=eu_fts_amif&metric:sum=properties.amountEur&facet=properties.beneficiary&facet_sort=sum:properties.amountEur&facet_filter=sum:properties.amountEur:gte:1000000&facet_size:properties.beneficiary=50&facet_offset:properties.beneficiary=50&limit=0
+```
+
+For nested trees (a cross-field `OR`, a negated group) pass an [RQL](./query.md#rql) string via `rql=`. It overrides the flat filter params and can carry aggregations; `sort` / `limit` / `offset` and the `facet_*` params still apply (to its aggregations, if it carries any):
 
 ```bash
 /entities?rql=and(eq(schema,Person),or(eq(group.countries,de),eq(group.countries,at)))

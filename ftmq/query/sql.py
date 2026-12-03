@@ -29,7 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
-from ftmq.query.aggregations import Agg, groupers
+from ftmq.query.aggregations import Agg, filters_for, groupers
 from ftmq.query.exceptions import QueryError
 from ftmq.query.leaves import (
     GroupLeaf,
@@ -610,29 +610,31 @@ class Sql:
         ]
         return union_all(*qs)
 
-    def grouped_aggregations(self, grouper: Ref, limit: int | None = None) -> Select:
+    def grouped_aggregations(
+        self, grouper: Ref, limit: int | None = None, offset: int = 0
+    ) -> Select:
         """Every aggregation spec grouped by `grouper`, as one unioned select.
 
         Rows are `(field, func, group_value, value)`. Specs aggregate over the
         distinct `(entity, group value)` pairs of the matching entities, so a
-        multi-valued group property does not multiply rows.
+        multi-valued group property does not multiply rows. Group values failing
+        the query's facet filters are left out.
 
         Args:
             grouper: The field reference to group by.
             limit: Keep the top `limit` group values, by entity count or by
                 the query's `facet_sort` metric, ties by value.
+            offset: Skip this many top group values first (only with `limit`).
 
         Returns:
             The unioned select.
         """
         g = self.lookup(grouper)
-        pairs = (
-            select(self.id_col.label("cid"), g.value.label("gval"))
-            .where(and_(true(), *g.clauses, self.clause))
-            .distinct()
-        )
+        pairs = self._pairs(grouper)
+        for passing in self._passing_groups(grouper, pairs.subquery()):
+            pairs = pairs.where(g.value.in_(passing))
         if limit is not None:
-            top = self._top_groups(grouper, pairs.subquery(), limit)
+            top = self._top_groups(grouper, pairs.subquery(), limit, offset)
             pairs = pairs.where(g.value.in_(select(top.c[0])))
         sub = pairs.subquery()
         qs = []
@@ -643,8 +645,47 @@ class Sql:
                 qs.append(grouped.with_only_columns(*self._tags(agg), *columns))
         return union_all(*qs)
 
-    def _top_groups(self, grouper: Ref, pairs: Any, limit: int) -> Any:
-        """Top `limit` values of `grouper`, by facet sort metric or entity count."""
+    def grouped_total(self, grouper: Ref) -> Select | None:
+        """The number of `grouper` values passing the facet filters.
+
+        A plain select over the statement table, so a store can add its own
+        row filters. `None` if no facet filter applies to `grouper`.
+        """
+        g = self.lookup(grouper)
+        passing = self._passing_groups(grouper, self._pairs(grouper).subquery())
+        if not passing:
+            return None
+        return select(func.count(distinct(g.value))).where(
+            and_(true(), *g.clauses, self.clause, *(g.value.in_(p) for p in passing))
+        )
+
+    def _pairs(self, grouper: Ref) -> Select:
+        """Distinct `(cid, gval)` pairs of the matching entities and their groups."""
+        g = self.lookup(grouper)
+        return (
+            select(self.id_col.label("cid"), g.value.label("gval"))
+            .where(and_(true(), *g.clauses, self.clause))
+            .distinct()
+        )
+
+    def _passing_groups(self, grouper: Ref, pairs: Any) -> list[Select]:
+        """One select of the group values passing the filters of each metric."""
+        selects = []
+        specs = filters_for(grouper, self._specs, self.q.facet_filters)
+        for agg, filters in specs.items():
+            metric = self._aggregator(agg)
+            having = [
+                getattr(metric, self.COMPARATORS[f.op])(f.number) for f in filters
+            ]
+            grouped = self._grouped_value(agg, pairs)
+            selects.append(
+                grouped.with_only_columns(pairs.c.gval).having(and_(*having))
+            )
+        return selects
+
+    def _top_groups(self, grouper: Ref, pairs: Any, limit: int, offset: int = 0) -> Any:
+        """Top `limit` values of `grouper` after `offset`, by facet sort metric
+        (a value without it last) or entity count."""
         order = self.q.facet_sort
         ranking = next(
             (
@@ -655,24 +696,29 @@ class Sql:
             None,
         )
         if order is not None and ranking is not None:
-            ranked = self._grouped_value(ranking, pairs)
+            # outer: a group value without the metric still ranks, last
+            ranked = self._grouped_value(ranking, pairs, outer=True)
             value = ranked.selected_columns[1]
+            if ranking.func == "count":
+                value = func.nullif(value, 0)  # no row to count
             rank = (value.asc() if order.ascending else value.desc()).nulls_last()
         else:
             count = func.count().label("count")
             ranked = select(pairs.c.gval, count).group_by(pairs.c.gval)
             rank = desc(ranked.selected_columns[1])
-        return ranked.order_by(rank, pairs.c.gval).limit(limit).subquery()
+        ranked = ranked.order_by(rank, pairs.c.gval).limit(limit)
+        return ranked.offset(offset or None).subquery()
 
-    def _grouped_value(self, agg: Agg, pairs: Any) -> Select:
-        """`(gval, value)` rows of `agg` per group value of `pairs`."""
+    def _grouped_value(self, agg: Agg, pairs: Any, outer: bool = False) -> Select:
+        """`(gval, value)` rows of `agg` per group value of `pairs`; `outer`
+        keeps the group values without a row to aggregate."""
         lookup = self.lookup(agg.ref)
-        return (
-            select(pairs.c.gval, self._aggregator(agg))
-            .select_from(self.table.join(pairs, self.id_col == pairs.c.cid))
-            .where(and_(true(), *self._base_clauses, *lookup.clauses))
-            .group_by(pairs.c.gval)
-        )
+        rows = and_(true(), *self._base_clauses, *lookup.clauses)
+        joined = self.id_col == pairs.c.cid
+        grouped = select(pairs.c.gval, self._aggregator(agg)).group_by(pairs.c.gval)
+        if outer:
+            return grouped.select_from(pairs.outerjoin(self.table, and_(joined, rows)))
+        return grouped.select_from(self.table.join(pairs, joined)).where(rows)
 
     @cached_property
     def group_props(self) -> set[Ref]:

@@ -134,6 +134,15 @@ def test_api_entities_paging(api_client):
     assert len(res.json()["results"]) == 500
 
 
+def test_api_entities_limit(api_client):
+    # `limit` / `offset` are counts: nothing else lifts the page cap
+    url = "/entities?filter:dataset=donations"
+    for params in ("limit=-1", "limit=x", "offset=-1", "limit=99999999999999999999"):
+        assert api_client.get(f"{url}&{params}").status_code == 400, params
+    data = api_client.get(f"{url}&limit=1000").json()
+    assert data["limit"] == 100 and len(data["results"]) == 100
+
+
 def test_api_entities_nested(api_client):
     res = api_client.get(
         "/entities?filter:schema=Payment&limit=1&nested=true&filter:dataset=donations"
@@ -322,6 +331,98 @@ def test_api_aggregation(api_client):
     data = res.json()
     assert len(data["results"]) == 5
     assert data["metrics"]["properties.amountEur"]["sum"] == 40589689.15
+
+
+def test_api_facet_filter(api_client):
+    # `facet_filter` keeps the buckets whose metric passes, `total` counts them
+    url = (
+        "/entities?filter:dataset=donations&filter:schema=Payment"
+        "&metric:sum=properties.amountEur&facet=properties.beneficiary"
+        "&facet_sort=sum:properties.amountEur&limit=0"
+    )
+
+    def facet(params: str) -> dict:
+        res = api_client.get(f"{url}{params}")
+        assert res.status_code == 200, res.text
+        return res.json()["facets"]["properties.beneficiary"]
+
+    values = facet("&facet_size:properties.beneficiary=50")["values"]
+    ranked = sorted(v["metrics"]["properties.amountEur"]["sum"] for v in values)
+    assert len(ranked) == 11
+    # a bound midway between two bucket values
+    bound = round((ranked[3] + ranked[4]) / 2, 2)
+    filtered = f"&facet_filter=sum:properties.amountEur:gte:{bound}"
+    data = api_client.get(f"{url}{filtered}").json()
+    assert data["query"]["facet_filter"] == [f"sum:properties.amountEur:gte:{bound}"]
+    result = data["facets"]["properties.beneficiary"]
+    sums = [v["metrics"]["properties.amountEur"]["sum"] for v in result["values"]]
+    assert result["total"] == len(sums) == 7
+    assert all(s >= bound for s in sums)
+    assert sums == sorted(sums, reverse=True)
+
+    # `facet_offset:<field>` pages through the passing buckets
+    pages = [
+        facet(
+            f"{filtered}&facet_size:properties.beneficiary=3"
+            f"&facet_offset:properties.beneficiary={offset}"
+        )
+        for offset in (0, 3, 6, 9)
+    ]
+    assert [len(p["values"]) for p in pages] == [3, 3, 1, 0]
+    assert all(p["total"] == 7 for p in pages)
+    paged = [v["value"] for p in pages for v in p["values"]]
+    assert paged == [v["value"] for v in result["values"]]
+
+    # the metric has to be a grouped aggregation of the query
+    res = api_client.get(f"{url}&facet_filter=avg:properties.amountEur:gte:1")
+    assert res.status_code == 400
+    res = api_client.get(f"{url}&facet_filter=sum:properties.amountEur:gte:1e6")
+    assert res.status_code == 400
+    # a number the store can't take is a bad request, not a crash
+    for params in (
+        "facet_filter=sum:properties.amountEur:gte:9223372036854775808",
+        "facet_offset:properties.beneficiary=99999999999999999999",
+        "facet_offset:properties.beneficiary=²",
+        "facet_size:properties.beneficiary=99999999999999999999",
+    ):
+        assert api_client.get(f"{url}&{params}").status_code == 400, params
+
+
+def test_api_facet_params_rql(api_client):
+    # the facet params may refer to the aggregations of `rql=`
+    url = (
+        "/entities?limit=0&rql=and(eq(schema,Payment),"
+        "aggregate(properties.beneficiary,sum(properties.amountEur)),"
+        "aggregate(year,count(id)))"
+    )
+    data = api_client.get(url).json()
+    beneficiaries = data["facets"]["properties.beneficiary"]
+    years = data["facets"]["year"]
+    assert beneficiaries["total"] == 11
+    # a bound that splits the buckets of both facets
+    counts = sorted(v["count"] for v in years["values"])
+    bound = counts[len(counts) // 2]
+    assert counts[0] < bound
+    assert min(v["count"] for v in beneficiaries["values"]) < bound
+
+    res = api_client.get(f"{url}&facet_filter=count:id:gte:{bound}")
+    assert res.status_code == 200, res.text
+    facets = res.json()["facets"]
+    assert [v["count"] for v in facets["year"]["values"]] == [
+        v["count"] for v in years["values"] if v["count"] >= bound
+    ]
+    assert facets["year"]["total"] == len(facets["year"]["values"])
+    # ... and only filter the facets the request groups that metric by
+    assert facets["properties.beneficiary"] == beneficiaries
+
+    res = api_client.get(
+        f"{url}&facet_filter=sum:properties.amountEur:gte:1000"
+        "&facet_sort=sum:properties.amountEur&facet_size:year=2&facet_offset:year=1"
+    )
+    assert res.status_code == 200, res.text
+    assert len(res.json()["facets"]["year"]["values"]) == 2
+    res = api_client.get(f"{url}&facet_filter=avg:properties.amountEur:gte:1")
+    assert res.status_code == 400
 
 
 def test_api_search(api_client):

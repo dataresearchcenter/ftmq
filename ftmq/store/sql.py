@@ -88,13 +88,18 @@ class SQLQueryView(View, nk.SQLView):
         if sql.group_props:
             res["groups"] = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
             for ref in sorted(sql.group_props):
-                # one round trip per grouper, capped to its top buckets
+                # one round trip per grouper, cut to its page of buckets
                 limit = query.get_facet_size(ref)
-                grouped = sql.grouped_aggregations(ref, limit=limit)
+                offset = query.get_facet_offset(ref)
+                grouped = sql.grouped_aggregations(ref, limit=limit, offset=offset)
                 for field, func, group, value in self.store._execute(
                     grouped, stream=False
                 ):
                     res["groups"][ref.wire][func][field][group] = clean_agg_value(value)
+                total = sql.grouped_total(ref)
+                if total is not None:
+                    for (count,) in self.store._execute(total, stream=False):
+                        res["totals"][ref.wire] = count
         res = clean_dict(res)
         return res
 
