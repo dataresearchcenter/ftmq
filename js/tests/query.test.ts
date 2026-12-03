@@ -288,11 +288,114 @@ test("facetSize sets the buckets of a facet", () => {
     q.toRequestParams().get("facet_size:properties.beneficiary"),
     "3",
   );
-  assert.throws(() => q.facetSize(P("beneficiary"), 0), QueryError);
+  for (const size of [0, 1.5, 1e15]) {
+    assert.throws(() => q.facetSize(P("beneficiary"), size), QueryError);
+  }
+  for (const values of [["x"], ["1", "2"], ["²"], ["9".repeat(16)], [""]]) {
+    assert.throws(
+      () => Query.fromParams({ facet: ["year"], "facet_size:year": values }),
+      QueryError,
+    );
+  }
+});
+
+test("limit and offset params are plain counts", () => {
+  const q = Query.fromParams({ limit: ["5"], offset: ["10"] });
+  assert.deepEqual(q.toDict(), { limit: 5, offset: 10 });
+  assert.deepEqual(
+    Query.fromParams({ limit: [""], offset: [""] }).toDict(),
+    {},
+  );
+  for (const key of ["limit", "offset"]) {
+    for (const value of ["-1", "x", "1.5", "²", "9".repeat(20)]) {
+      assert.throws(() => Query.fromParams({ [key]: [value] }), QueryError);
+    }
+  }
+});
+
+test("facetFilter keeps the buckets whose metric passes", () => {
+  const q = new Query()
+    .aggregate(A({ sum: P("amountEur"), by: P("beneficiary") }))
+    .facetFilter({ sum: P("amountEur"), gte: 1000000, lt: "2500.5" });
+  const wires = [
+    "sum:properties.amountEur:gte:1000000",
+    "sum:properties.amountEur:lt:2500.5",
+  ];
+  assert.deepEqual(q.toParams().facet_filter, wires);
+  assert.deepEqual(q.toRequestParams().getAll("facet_filter"), wires);
+  assert.deepEqual(q.toDict().facet_filter, wires);
+  assert.deepEqual(Query.fromString(q.toString()).toDict(), q.toDict());
+  assert.deepEqual(Query.fromDict(q.toDict()).toDict(), q.toDict());
+  // chained calls accumulate, a repeated bound is kept once
+  const again = q.facetFilter({ sum: P("amountEur"), gte: "1000000" });
+  assert.deepEqual(again.toDict(), q.toDict());
+  // a number is spelled as in python: a whole one as an int, no exponent
+  for (const [bound, wire] of [
+    [10.0, "10"],
+    [0.00005, "0.00005"],
+    [1.5e-7, "0.00000015"],
+    [-5e-7, "-0.0000005"],
+  ] as [number, string][]) {
+    assert.equal(
+      q.facetFilter({ sum: P("amountEur"), gt: bound }).facetFilters[0].value,
+      wire,
+    );
+  }
+  assert.throws(() => q.facetFilter({ sum: P("amountEur") }), QueryError);
   assert.throws(
-    () => Query.fromParams({ facet: ["year"], "facet_size:year": ["x"] }),
+    () => q.facetFilter({ sum: P("amountEur"), max: P("amountEur"), gte: 1 }),
     QueryError,
   );
+  // not a plain decimal, or outside sql's bigint
+  for (const bound of [
+    "1e6",
+    "abc",
+    "",
+    "١٢٣",
+    Infinity,
+    1e20,
+    1e21,
+    "9".repeat(19),
+  ]) {
+    assert.throws(
+      () => q.facetFilter({ sum: P("amountEur"), gte: bound }),
+      QueryError,
+    );
+  }
+  for (const wire of [
+    "sum:properties.amountEur:eq:1",
+    "sum:properties.amountEur:1",
+    "sum:properties.amountEur:gte:1:2",
+  ]) {
+    assert.throws(() => Query.fromParams({ facet_filter: [wire] }), QueryError);
+  }
+});
+
+test("facetOffset pages through the buckets of a facet", () => {
+  const q = new Query()
+    .aggregate(A({ sum: P("amountEur"), by: P("beneficiary") }))
+    .facetOffset(P("beneficiary"), 50);
+  assert.deepEqual(q.toParams()["facet_offset:properties.beneficiary"], ["50"]);
+  assert.equal(
+    q.toRequestParams().get("facet_offset:properties.beneficiary"),
+    "50",
+  );
+  assert.deepEqual(q.toDict().facet_offset, {
+    "properties.beneficiary": 50,
+  });
+  // zero is the default and is dropped
+  const first = q.facetOffset(P("beneficiary"), 0);
+  assert.deepEqual(first.facetOffsets, {});
+  assert.equal("facet_offset" in first.toDict(), false);
+  for (const offset of [-1, 1.5, 1e15]) {
+    assert.throws(() => q.facetOffset(P("beneficiary"), offset), QueryError);
+  }
+  for (const values of [["x"], ["-1"], ["1", "2"], ["²"], ["9".repeat(20)]]) {
+    assert.throws(
+      () => Query.fromParams({ facet: ["year"], "facet_offset:year": values }),
+      QueryError,
+    );
+  }
 });
 
 test("orderFacets ranks facet buckets by a metric", () => {

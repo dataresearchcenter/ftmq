@@ -25,6 +25,13 @@ class EntityResponse(EntityModel):
     """An entity on the wire, with its adjacents inlined when nested."""
 
 
+class BucketCount(IdRef):
+    """The entities of a facet bucket. No wire spelling resolves to it, so a
+    facet sort or filter of the request never reads these counts."""
+
+    key = "bucket"
+
+
 def with_bucket_counts(query: Query) -> Query:
     """Add the counts behind each facet bucket's `count` and the facet's `total`.
 
@@ -37,10 +44,14 @@ def with_bucket_counts(query: Query) -> Query:
     groups = groupers(query.aggregations)
     if not groups:
         return query
-    totals = {make_agg("count", g) for g in groups}
-    return query._chain(
-        aggregations={*query.aggregations, *totals, make_agg("count", IdRef(), groups)}
+    aggs = {*query.aggregations, *(make_agg("count", g) for g in groups)}
+    # a facet the request counts itself already has its bucket counts
+    counted = groupers(
+        a for a in query.aggregations if a.func == "count" and a.ref == IdRef()
     )
+    if groups - counted:
+        aggs.add(make_agg("count", BucketCount(), groups - counted))
+    return query._chain(aggregations=aggs)
 
 
 def build_metrics(aggregations: AggregatorResult, query: Query) -> dict[str, Any]:
@@ -69,7 +80,9 @@ def build_facets(aggregations: AggregatorResult, query: Query) -> dict[str, Any]
     """The grouped aggregations as Aleph `facets`.
 
     Buckets are `{value, label, count, metrics: {field: {func: value}}}`, ranked
-    by the query's `facet_sort` metric, else by entity count.
+    by the query's `facet_sort` metric, else by entity count. Every facet of the
+    query is present, with no buckets if its page is empty; `total` counts the
+    buckets passing its facet filters, else all distinct values.
 
     Args:
         aggregations: The computed aggregations, with bucket counts.
@@ -80,8 +93,12 @@ def build_facets(aggregations: AggregatorResult, query: Query) -> dict[str, Any]
     """
     facets: dict[str, Any] = {}
     order = query.facet_sort
-    for field, results in aggregations.get("groups", {}).items():
-        counts = results.get("count", {}).get("id", {})
+    groups = aggregations.get("groups", {})
+    totals = aggregations.get("totals", {})
+    for field in sorted(g.wire for g in groupers(query.aggregations)):
+        results = groups.get(field, {})
+        counts = results.get("count", {})
+        counts = counts.get(IdRef.key) or counts.get(BucketCount.key, {})
         buckets = {gval: _bucket(gval, count) for gval, count in counts.items()}
         for agg in query.aggregations:
             if field not in {g.wire for g in agg.groups}:
@@ -99,7 +116,7 @@ def build_facets(aggregations: AggregatorResult, query: Query) -> dict[str, Any]
             present = [(m, v) for m, v in keyed if m is not None]
             present.sort(key=lambda x: x[0], reverse=not order.ascending)
             values = [v for _, v in present] + [v for m, v in keyed if m is None]
-        total = aggregations.get("count", {}).get(field, len(values))
+        total = totals.get(field, aggregations.get("count", {}).get(field, len(values)))
         facets[field] = {"values": values, "total": total}
     return facets
 

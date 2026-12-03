@@ -108,7 +108,7 @@ Facets apply to all metrics: metrics with different groups collapse to their uni
 
 ### Ranking facet buckets
 
-Buckets are ranked by entity count. [`order_facets`][ftmq.Query.order_facets] ranks them by one of the query's grouped metrics instead (descending unless `ascending=True`); wire spelling `facet_sort=<func>:<field>[:asc]` in URL params and `to_dict`.
+Buckets are ranked by entity count. [`order_facets`][ftmq.Query.order_facets] ranks them by one of the query's grouped metrics instead (descending unless `ascending=True`; a bucket without that metric ranks last either way); wire spelling `facet_sort=<func>:<field>[:asc]` in URL params and `to_dict`.
 
 Each facet keeps its top 20 buckets, ties broken by value, on every backend. [`facet_size`][ftmq.Query.facet_size] sets another size per facet: `facet_size:<field>=N` in URL params, `{"facet_size": {field: N}}` in `to_dict`. Neither has an RQL operator.
 
@@ -119,6 +119,23 @@ q.to_string()   # "facet=properties.beneficiary&facet_size:properties.beneficiar
 ```
 
 The metric must be a grouped aggregation, and the facet size a facet, of the query; otherwise a [`QueryError`][ftmq.QueryError] is raised.
+
+### Filtering and paging facet buckets
+
+[`facet_filter`][ftmq.Query.facet_filter] keeps the buckets whose grouped metric passes a bound (`gt`, `gte`, `lt`, `lte`), e.g. the beneficiaries that received at least a million. It applies to every facet that groups the metric; chained calls AND, and a range is one call. A bucket whose metric is empty (no numeric value) never passes. The result's `totals` holds the number of passing buckets per filtered facet, which the api returns as the facet's `total`.
+
+[`facet_offset`][ftmq.Query.facet_offset] skips the first ranked buckets of a facet, so `facet_size` and `facet_offset` page through it: a page is buckets `[offset, offset + size)` of the (filtered) ranking.
+
+```python
+q = Query().where(M(schema="Payment"), M(dataset="eu_fts_amif"))
+q = q.aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+q = q.order_facets(sum=P("amountEur")).facet_filter(sum=P("amountEur"), gte=1_000_000)
+q = q.facet_size(P("beneficiary"), 50).facet_offset(P("beneficiary"), 50)
+q.to_params()["facet_filter"]   # ["sum:properties.amountEur:gte:1000000"]
+q.to_params()["facet_offset:properties.beneficiary"]   # ["50"]
+```
+
+Wire spelling: `facet_filter=<func>:<field>:<op>:<value>` (repeatable) and `facet_offset:<field>=N` in URL params, `{"facet_filter": [...], "facet_offset": {field: N}}` in `to_dict`; no RQL operator. The bound is a plain decimal (`1000000`, `-2.5`, not `1e6`; at most 18 integer digits), and the metric must be numeric: `count`, or a function over a number property.
 
 ## Reference
 

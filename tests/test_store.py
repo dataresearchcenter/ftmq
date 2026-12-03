@@ -20,7 +20,7 @@ from ftmq.store.base import (
 from ftmq.store.duckdb import DuckDBStore
 from ftmq.store.duckdb import parse_uri as duckdb_parse_uri
 from ftmq.store.fragments import get_fragments
-from ftmq.store.lake import LakeStore, StorageSettings, setup_duckdb_storage
+from ftmq.store.lake import TABLE, LakeStore, StorageSettings, setup_duckdb_storage
 from ftmq.store.level import LevelDBStore
 from ftmq.store.sql import SQLStore
 from ftmq.util import get_scope_dataset, make_dataset, make_entity
@@ -437,8 +437,6 @@ def test_store_sql_count_not_in(tmp_path, proxies, uri):
 
 def test_store_lake_view_filter(tmp_path, donations):
     # the view filter applies to (unioned) aggregations too
-    from ftmq.store.lake import TABLE
-
     with LakeStore(uri=tmp_path).writer() as bulk:
         for proxy in donations:
             bulk.add_entity(proxy)
@@ -791,8 +789,6 @@ def test_store_lake_pop_writer_properties(tmp_path):
 
 def test_store_lake_pop_hidden(tmp_path):
     # rows a view filter hides from the returned statements are deleted as well
-    from ftmq.store.lake import TABLE
-
     entity = make_entity(
         {"id": "j", "schema": "Person", "properties": {"name": ["Jane"]}},
         StatementEntity,
@@ -1040,6 +1036,55 @@ def test_store_writer_casts_types():
     assert list(store.iterate())[0].get("amountEur") == ["1,000.50"]
 
 
+def test_store_facet_filter(tmp_path, donations):
+    # every backend keeps the same passing buckets, totals and pages
+    stores = [
+        get_store("memory://", dataset="donations"),
+        get_store(f"sqlite:///{tmp_path}/f.db", dataset="donations"),
+        get_store(f"duckdb://{tmp_path}/f.duckdb", dataset="donations"),
+        LakeStore(uri=tmp_path / "lake", dataset="donations"),
+    ]
+    for store in stores:
+        with store.writer() as bulk:
+            for proxy in donations:
+                bulk.add_entity(proxy)
+    field, metric = "properties.beneficiary", "properties.amountEur"
+    q = Query().where(M(schema="Payment"))
+    q = q.aggregate(A(sum=P("amountEur"), by=P("beneficiary")))
+    q = q.order_facets(sum=P("amountEur")).facet_size(P("beneficiary"), 100)
+    sums = stores[0].default_view().aggregations(q)["groups"][field]["sum"][metric]
+    # a bound midway between two bucket values, so float and NUMERIC sums agree
+    ranked = sorted(sums.values())
+    bound = round((ranked[3] + ranked[4]) / 2, 2)
+    expected = {g for g, v in sums.items() if v >= bound}
+    assert len(expected) == 7
+    filtered = q.facet_filter(sum=P("amountEur"), gte=bound)
+
+    def buckets(store: Store, q: Query) -> set[str]:
+        res = store.default_view().aggregations(q).get("groups", {})
+        return set(res.get(field, {}).get("sum", {}).get(metric, {}))
+
+    for store in stores:
+        res = store.default_view().aggregations(filtered)
+        assert set(res["groups"][field]["sum"][metric]) == expected, store
+        assert res["totals"] == {field: 7}, store
+    page = filtered.facet_size(P("beneficiary"), 3)
+    pages = [
+        [
+            buckets(store, page.facet_offset(P("beneficiary"), offset))
+            for offset in (0, 3, 6, 9)
+        ]
+        for store in stores
+    ]
+    assert [len(p) for p in pages[0]] == [3, 3, 1, 0]
+    assert set().union(*pages[0]) == expected
+    assert all(p == pages[0] for p in pages)
+
+    # the lake's view filter doesn't break the total
+    lake = LakeStore(uri=tmp_path / "lake", view_filter=TABLE.c.schema == "Payment")
+    assert lake.default_view().aggregations(filtered)["totals"] == {field: 7}
+
+
 def test_store_numeric_aggregation_agrees_with_memory(tmp_path):
     # the sql backends cast `value` to NUMERIC, so they agree with the
     # in-memory evaluator (which reads through `registry.number.to_number`)
@@ -1135,6 +1180,83 @@ def test_store_numeric_aggregation_skips_non_numeric(tmp_path):
         res = store.default_view().aggregations(q)
         for func, value in expected.items():
             assert res[func]["properties.amountEur"] == value, (name, func)
+        # a bucket whose sum is NULL fails any facet filter
+        by_id = q.aggregate(A(sum=P("amountEur"), by=M("id")))
+        res = store.default_view().aggregations(
+            by_id.facet_filter(sum=P("amountEur"), gte=0)
+        )
+        assert set(res["groups"]["id"]["sum"]["properties.amountEur"]) == {
+            "pay-0",
+            "pay-2",
+        }, name
+        assert res["totals"] == {"id": 2}, name
+
+
+def test_store_facet_sort_without_metric(tmp_path):
+    # a bucket without the facet sort metric ranks last on every backend, so
+    # the pages of a facet add up to its total
+    rows = [
+        ("b1", {"amountEur": ["100"], "purpose": ["x"]}),
+        ("b1", {"amountEur": ["50"], "purpose": ["y"]}),
+        ("b2", {"amountEur": ["300"], "purpose": ["x"]}),
+        ("b3", {"amountEur": ["20"]}),
+        ("b4", {"amountEur": ["n/a"]}),
+        ("b5", {}),
+    ]
+    entities = [
+        make_entity(
+            {
+                "id": f"pay-{i}",
+                "schema": "Payment",
+                "properties": {"beneficiary": [beneficiary], **props},
+            },
+            StatementEntity,
+            "numbers",
+        )
+        for i, (beneficiary, props) in enumerate(rows)
+    ]
+    scope = get_scope_dataset("numbers")
+    kwargs = {"dataset": scope, "linker": get_resolver(), "cast_types": False}
+    stores: dict[str, Store] = {
+        "memory": MemoryStore(**kwargs),
+        "sqlite": SQLStore(uri=f"sqlite:///{tmp_path}/rank.db", **kwargs),
+        "duckdb": DuckDBStore(uri=f"duckdb://{tmp_path}/rank.duckdb", **kwargs),
+        "lake": LakeStore(uri=tmp_path / "lake", **kwargs),
+    }
+    field = "properties.beneficiary"
+    q = Query().where(M(schema="Payment"))
+    q = q.aggregate(
+        A(sum=P("amountEur"), count=[M("id"), P("purpose")], by=P("beneficiary"))
+    ).facet_size(P("beneficiary"), 2)
+    by_sum = q.order_facets(sum=P("amountEur"))
+    rankings = {
+        by_sum: [{"b2", "b1"}, {"b3", "b4"}, {"b5"}],
+        q.order_facets(sum=P("amountEur"), ascending=True): [
+            {"b3", "b1"},
+            {"b2", "b4"},
+            {"b5"},
+        ],
+        # the buckets without a counted value are not the smallest ones
+        q.order_facets(count=P("purpose"), ascending=True): [
+            {"b2", "b1"},
+            {"b3", "b4"},
+            {"b5"},
+        ],
+    }
+    for name, store in stores.items():
+        with store.writer() as bulk:
+            for proxy in entities:
+                bulk.add_entity(proxy)
+        view = store.default_view()
+        for ranked, expected in rankings.items():
+            pages = [
+                view.aggregations(ranked.facet_offset(P("beneficiary"), offset))
+                for offset in (0, 2, 4)
+            ]
+            buckets = [set(p["groups"][field]["count"]["id"]) for p in pages]
+            assert buckets == expected, (name, ranked.facet_sort.wire)
+        res = view.aggregations(by_sum.facet_filter(count=M("id"), gte=1))
+        assert res["totals"] == {field: 5}, name
 
 
 def test_store_default_dataset_name_resolves(tmp_path):

@@ -28,6 +28,9 @@ export {
   type AggFunc,
   type ANode,
   type ASpec,
+  FacetFilter,
+  type FacetFilterOp,
+  type FacetFilterSpec,
   FacetOrder,
   type FacetSortSpec,
 } from "./aggregations.js";
