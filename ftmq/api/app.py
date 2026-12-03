@@ -1,6 +1,7 @@
 import secrets
 from typing import Annotated, Any
 
+from anystore.interface import LoaderScope
 from anystore.io import smart_read
 from anystore.logging import get_logger
 from fastapi import Depends, FastAPI, Query, Request
@@ -19,7 +20,7 @@ from ftmq.api.serialize import (
     NetworkResponse,
 )
 from ftmq.api.settings import DEFAULT_DESCRIPTION, settings
-from ftmq.api.store import Datasets
+from ftmq.api.store import Datasets, get_loader
 from ftmq.model import Catalog, Dataset
 
 log = get_logger(__name__)
@@ -45,6 +46,7 @@ app.add_middleware(
     allow_origins=settings.allowed_origin,
     allow_methods=["OPTIONS", "GET"],
 )
+app.add_middleware(LoaderScope, loader=get_loader())
 
 log.info("Ftm store: %s" % settings.store_uri)
 

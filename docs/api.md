@@ -271,3 +271,5 @@ Environment variables use the `FTMQ_API_` prefix (see [`Settings`][ftmq.api.sett
 Deduplication: the resolver maps a requested id to its canonical one, so `/entities/{referent_id}` serves the merged entity. It does **not** merge the data: the store's statements must already carry the canonical id (see [merged entities](./stores.md#merged-entities-resolver-linker)). Against an unresolved store only id lookups work; filters, counts, aggregations and search return the cluster members separately.
 
 Caching: set `FTMQ_API_USE_CACHE=1` and point `FTMQ_API_CACHE_URI` at any [anystore](https://docs.investigraph.dev/lib/anystore) backend (redis, a filesystem path, ...). Responses are cached by request url.
+
+Entities are read through an anystore `Loader`: within a request each entity is fetched once, and the entities that `nested=true` inlines in one batched query. With `FTMQ_API_USE_CACHE` they are also kept in the `loader` sub-store of `FTMQ_API_CACHE_URI`, so flushing the api cache flushes them too.

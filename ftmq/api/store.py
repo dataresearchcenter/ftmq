@@ -3,9 +3,13 @@ from functools import cache
 from threading import Lock
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
+import orjson
+from anystore.interface import Loader
 from anystore.logging import get_logger
+from anystore.logic.uri import join_uri
+from anystore.store import get_store as get_anystore
 from fastapi import HTTPException
-from followthemoney import StatementEntity
+from followthemoney import Statement, StatementEntity
 
 from ftmq.api.settings import settings
 from ftmq.model import Catalog, Dataset
@@ -16,7 +20,7 @@ from ftmq.store import get_store as _get_store
 from ftmq.store.base import View, get_linker
 from ftmq.store.sql import SQLQueryView
 from ftmq.types import Entity
-from ftmq.util import get_dehydrated_entity, get_featured_entity
+from ftmq.util import get_dehydrated_entity, get_featured_entity, must_str
 
 if TYPE_CHECKING:
     from ftmq.api.query import RetrieveParams
@@ -91,12 +95,58 @@ def get_view(dataset: str | None = None) -> View:
     return get_store(dataset).default_view()
 
 
+def _fetch_entity(entity_id: str) -> StatementEntity | None:
+    return get_view().get_entity(entity_id)
+
+
+def _fetch_entities(ids: list[str]) -> dict[str, StatementEntity]:
+    """The entities of the given canonical ids, where the view has one."""
+    view = get_view()
+    if not isinstance(view, SQLQueryView):
+        # by id: a filter would read every entity of the store
+        found = {id_: view.get_entity(id_) for id_ in ids}
+        return {id_: e for id_, e in found.items() if e is not None}
+    entities: dict[str, StatementEntity] = {}
+    for i in range(0, len(ids), ENTITIES_BATCH):
+        query = Query().where(M(canonical_id__in=ids[i : i + ENTITIES_BATCH]))
+        entities.update((must_str(e.id), e) for e in view.query(query))
+    return entities
+
+
+def _dump_entity(entity: StatementEntity) -> bytes:
+    # the statements, not `to_dict()`: datasets and referents derive from them
+    return orjson.dumps([stmt.to_dict() for stmt in entity.statements])
+
+
+def _load_entity(data: bytes) -> StatementEntity:
+    statements = (Statement.from_dict(stmt) for stmt in orjson.loads(data))
+    return StatementEntity.from_statements(get_store().dataset, statements)
+
+
+@cache
+def get_loader() -> Loader:
+    """Entities by canonical id, cached per request (`LoaderScope`) and, with
+    `use_cache`, in the `loader` sub-store of the api cache."""
+    store = None
+    if settings.use_cache:
+        uri = join_uri(settings.cache.uri, "loader")
+        store = get_anystore(**{**settings.cache.model_dump(), "uri": uri})
+    loader = Loader(store)
+    loader.register(
+        StatementEntity,
+        fetch_many=_fetch_entities,
+        serialize=_dump_entity,
+        deserialize=_load_entity,
+    )(_fetch_entity)
+    return loader
+
+
 def get_entity(entity_id: str, params: "RetrieveParams") -> Entity:
     """The entity by id, or by a referent id the store's linker resolves."""
     # the statements of a resolved store carry the canonical id
-    view = get_view()
-    proxy = view.get_entity(get_store().linker.get_canonical(entity_id))
-    proxy = proxy or view.get_entity(entity_id)
+    loader = get_loader()
+    proxy = loader.get(StatementEntity, get_store().linker.get_canonical(entity_id))
+    proxy = proxy or loader.get(StatementEntity, entity_id)
     if proxy is None:
         raise HTTPException(404, detail=[f"Entity `{entity_id}` not found."])
     return shape(proxy, params)
@@ -104,17 +154,8 @@ def get_entity(entity_id: str, params: "RetrieveParams") -> Entity:
 
 def get_entities(ids: Iterable[str]) -> list[StatementEntity]:
     """The dehydrated entities of the given canonical ids, where the view has one."""
-    view = get_view()
-    ids = sorted(set(ids))
-    if not isinstance(view, SQLQueryView):
-        # by id: a filter would read every entity of the store
-        found = [view.get_entity(id_) for id_ in ids]
-        return [get_dehydrated_entity(e) for e in found if e is not None]
-    entities: list[StatementEntity] = []
-    for i in range(0, len(ids), ENTITIES_BATCH):
-        query = Query().where(M(canonical_id__in=ids[i : i + ENTITIES_BATCH]))
-        entities.extend(get_dehydrated_entity(e) for e in view.query(query))
-    return entities
+    found = get_loader().get_many(StatementEntity, sorted(set(ids)))
+    return [get_dehydrated_entity(e) for e in found.values()]
 
 
 _network_lock = Lock()

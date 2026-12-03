@@ -6,6 +6,7 @@ from anystore.store import get_store as get_anystore
 from anystore.util import make_data_checksum
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
+from followthemoney import StatementEntity, registry
 
 from ftmq.api.query import RetrieveParams, build_query, params_from_request
 from ftmq.api.serialize import (
@@ -22,6 +23,7 @@ from ftmq.api.store import (
     get_dataset,
     get_entities,
     get_entity,
+    get_loader,
     get_network,
     get_projection,
     get_store,
@@ -32,7 +34,6 @@ from ftmq.model import Catalog, Dataset
 from ftmq.network import Link, Projection, edge_slots
 from ftmq.query import Query, QueryError
 from ftmq.search.store import get_store as get_search_store
-from ftmq.store.base import View
 from ftmq.types import Entity
 from ftmq.util import get_dehydrated_entity, must_str
 
@@ -49,11 +50,17 @@ def get_cache() -> Store:
     return get_anystore(**settings.cache.model_dump())
 
 
-def get_nested(view: View, entities: list[Entity], params: RetrieveParams) -> list:
+def get_nested(entities: list[Entity], params: RetrieveParams) -> list:
     """The entities the given ones reference, to inline with `nested=true`."""
     if not params.nested:
         return []
-    adjacents = view.get_adjacents(entities)
+    ids = [
+        value
+        for entity in entities
+        for prop, value in entity.itervalues()
+        if prop.type == registry.entity
+    ]
+    adjacents = get_loader().get_many(StatementEntity, ids).values()
     if params.dehydrate_nested:
         return [get_dehydrated_entity(e) for e in adjacents]
     return list(adjacents)
@@ -105,7 +112,7 @@ def entity_list(
             request=request,
             entities=entities,
             query=query,
-            adjacents=get_nested(view, entities, retrieve_params),
+            adjacents=get_nested(entities, retrieve_params),
             stats=stats,
             total=stats.entity_count if stats else view.count(query),
             aggregations=view.aggregations(with_bucket_counts(query)),
@@ -121,7 +128,7 @@ def entity_response(
     retrieve_params: RetrieveParams,
 ) -> EntityResponse:
     entity = get_entity(entity_id, retrieve_params)
-    adjacents = get_nested(get_view(), [entity], retrieve_params)
+    adjacents = get_nested([entity], retrieve_params)
     return EntityResponse.from_proxy(entity, adjacents)
 
 

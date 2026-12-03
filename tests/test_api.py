@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from tests.conftest import FIXTURES_PATH
@@ -156,6 +158,44 @@ def test_api_entities_nested(api_client):
     ]
     assert len(nested) > 0
     assert "id" in nested[0] and "schema" in nested[0]
+
+
+def test_api_entities_nested_batched(api_client, monkeypatch):
+    from followthemoney import StatementEntity
+
+    from ftmq.api.store import get_loader
+
+    loader = get_loader()
+    loader.flush()
+    reg = loader._registry[StatementEntity]
+    calls = {"one": 0, "many": [], "scoped": []}
+
+    def fetch_one(entity_id):
+        calls["one"] += 1
+        return reg.fetch_one(entity_id)
+
+    def fetch_many(ids):
+        calls["many"].append(ids)
+        calls["scoped"].append(loader._local.get() is not None)
+        return reg.fetch_many(ids)
+
+    monkeypatch.setitem(
+        loader._registry,
+        StatementEntity,
+        replace(reg, fetch_one=fetch_one, fetch_many=fetch_many),
+    )
+    res = api_client.get(
+        "/entities?filter:schema=Payment&limit=20&nested=true&filter:dataset=donations"
+    )
+    payers = [r["properties"]["payer"][0] for r in res.json()["results"]]
+    assert all(isinstance(p, dict) for p in payers)
+    # payments share payers: each referenced entity is fetched once, in one batch
+    assert len({p["id"] for p in payers}) < len(payers)
+    assert calls["one"] == 0
+    assert len(calls["many"]) == 1
+    assert len(calls["many"][0]) == len(set(calls["many"][0]))
+    # within the request scope of the `LoaderScope` middleware
+    assert calls["scoped"] == [True]
 
 
 def test_api_build_key(api_client, monkeypatch):
