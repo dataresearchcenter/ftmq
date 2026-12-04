@@ -39,7 +39,10 @@ const sortedStrings = (value: unknown): string[] =>
 export function resolveField(rest: string): [Family, string] {
   if (rest in ALEPH_META) return ["M", ALEPH_META[rest]];
   const ref = refFromWire(rest);
-  return [ref.family as Family, ref.key];
+  if (ref.family === "Y") {
+    throw new QueryError(`Not a filter field: \`${rest}\``);
+  }
+  return [ref.family, ref.key];
 }
 
 function collectTerms(expr: Expr): [Leaf, boolean][] {

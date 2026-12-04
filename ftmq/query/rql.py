@@ -9,8 +9,8 @@ projection to `select(...)`, side by side with the filter under a top-level
 `and`.
 
 Fields use the shared wire spelling (`properties.<name>`, `group.<name>`,
-`context.<name>`, bare meta fields and `year`); any other bare name is read as a
-property.
+`context.<name>`, bare meta fields, `year` and `year.properties.<name>`); any
+other bare name is read as a property.
 """
 
 from __future__ import annotations

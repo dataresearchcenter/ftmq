@@ -170,6 +170,14 @@ export class Query {
     this.sort = init.sort ?? null;
     this.sliceRange = init.slice ?? null;
     this.selection = uniqueRefs(init.selection ?? []);
+    for (const ref of this.selection) {
+      if (ref.family !== "P" && ref.family !== "G") {
+        throw new QueryError(
+          `Cannot select \`${ref.wire}\`: only a property (\`P\`) or ` +
+            "property-type group (`G`) can be projected",
+        );
+      }
+    }
     this.facetSort = init.facetSort ?? null;
     this.facetSizes = sortedSizes(init.facetSizes ?? {});
     this.facetFilters = uniqueFilters(init.facetFilters ?? []);

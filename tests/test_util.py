@@ -284,3 +284,22 @@ def test_util_make_entity():
     assert entity.__class__ == StatementEntity
     assert entity.to_dict()
     assert entity.to_full_dict()
+
+
+def test_util_dehydrated_entity():
+    data = {
+        "id": "j",
+        "schema": "Person",
+        "properties": {"name": ["Jane Doe"], "birthDate": ["1980"], "notes": ["x"]},
+    }
+    for entity_type in (ValueEntity, StatementEntity, EntityProxy):
+        entity = util.make_entity(data, entity_type, "test")
+        dehydrated = util.get_dehydrated_entity(entity)
+        assert dehydrated.__class__ == ValueEntity
+        assert dehydrated.to_dict()["properties"] == {"name": ["Jane Doe"]}
+        featured = util.get_featured_entity(entity)
+        assert featured.get("birthDate") == ["1980"]
+        assert not featured.get("notes")
+        # a plain proxy has no datasets to keep
+        if entity_type is not EntityProxy:
+            assert dehydrated.datasets == {"test"}

@@ -28,10 +28,15 @@ from ftmq.query.exceptions import QueryError
 PROPERTIES_PREFIX = "properties."
 GROUP_PREFIX = "group."
 CONTEXT_PREFIX = "context."
+YEAR = "year"
+YEAR_PREFIX = f"{YEAR}."
 
 PROP_NAMES: frozenset[str] = frozenset(p.name for p in model.properties)
 NUMERIC_PROPS: frozenset[str] = frozenset(
     p.name for p in model.properties if p.type == registry.number
+)
+DATE_PROPS: frozenset[str] = frozenset(
+    p.name for p in model.properties if p.type == registry.date
 )
 
 
@@ -40,7 +45,7 @@ class Ref:
     """A reference to one field of one family.
 
     Built via the `M` / `P` / `G` / `C` constructors called with a field name, or
-    `Year()`; subclasses set `family` / `key` and implement `values()`.
+    `Year()` / `Year(P(...))`; subclasses set `family` / `key` and implement `values()`.
     """
 
     family: ClassVar[str] = ""
@@ -230,20 +235,52 @@ class ContextRef(Ref):
 
 
 class YearRef(Ref):
-    """The year of any date-typed value: derived from the `dates` group."""
+    """The year of date values: of every date-typed property (the `dates` group),
+    or of one date property only."""
 
     family = "Y"
-    key = "year"
     prop_type: PropertyType = registry.date
 
+    def __init__(self, prop: PropRef | str | None = None) -> None:
+        if prop is not None and not isinstance(prop, PropRef):
+            prop = PropRef(prop)
+        if prop is not None and prop.key not in DATE_PROPS:
+            raise QueryError(f"Not a date property: `{prop.key}`")
+        self.prop = prop
+        self.key = YEAR if prop is None else f"{YEAR_PREFIX}{prop.wire}"
+
     def values(self, entity: EntityProxy) -> Iterator[str]:
-        for value in entity.get_type_values(self.prop_type):
-            yield value[:4]
+        if self.prop is None:
+            values = entity.get_type_values(self.prop_type)
+        else:
+            values = entity.get(self.prop.key, quiet=True)
+        # distinct: two dates of one year are one group value
+        yield from dict.fromkeys(value[:4] for value in values)
 
 
-def Year() -> YearRef:
-    """The year dimension: `A(count=M("id"), by=Year())`."""
-    return YearRef()
+def Year(prop: PropRef | str | None = None) -> YearRef:
+    """The year dimension, of every date property or of one.
+
+    `Year()` counts an entity in the year of each of its dates (e.g. a payment's
+    `date`, `startDate` and `endDate`); `Year(P("date"))` only in that of its
+    `date`, wired as `year.properties.date`.
+
+    Example:
+        ```python
+        A(count=M("id"), by=Year())
+        A(sum=P("amountEur"), by=Year(P("date")))
+        ```
+
+    Args:
+        prop: A date property, as `P("date")` or its name.
+
+    Returns:
+        The year ref.
+
+    Raises:
+        QueryError: If `prop` is not a date property.
+    """
+    return YearRef(prop)
 
 
 META_REFS: dict[str, type[MetaRef]] = {
@@ -270,10 +307,11 @@ def ref_from_wire(value: str) -> Ref:
 
     `properties.<name>`, `group.<name>` and `context.<name>` name their family; a
     meta field (`id`, `entity_id`, `canonical_id`, `dataset`, `schema`) and `year`
-    are bare.
+    are bare; `year.properties.<name>` is the year of one date property.
 
     Args:
-        value: E.g. `properties.amountEur`, `group.countries`, `id` or `year`.
+        value: E.g. `properties.amountEur`, `group.countries`, `id`, `year` or
+            `year.properties.date`.
 
     Returns:
         The resolved ref.
@@ -289,10 +327,16 @@ def ref_from_wire(value: str) -> Ref:
         return ContextRef(value[len(CONTEXT_PREFIX) :])
     if value in META_REFS:
         return make_meta_ref(value)
-    if value == YearRef.key:
+    if value == YEAR:
         return YearRef()
+    if value.startswith(YEAR_PREFIX):
+        field = value[len(YEAR_PREFIX) :]
+        if not field.startswith(PROPERTIES_PREFIX):
+            raise QueryError(f"Not a property: `{field}` in `{value}`")
+        return YearRef(field[len(PROPERTIES_PREFIX) :])
     raise QueryError(
         f"Unknown field: `{value}` - expected `{PROPERTIES_PREFIX}<name>`, "
         f"`{GROUP_PREFIX}<name>`, `{CONTEXT_PREFIX}<name>`, "
-        f"a meta field ({', '.join(META_REFS)}) or `{YearRef.key}`"
+        f"a meta field ({', '.join(META_REFS)}), `{YEAR}` or "
+        f"`{YEAR_PREFIX}{PROPERTIES_PREFIX}<name>`"
     )

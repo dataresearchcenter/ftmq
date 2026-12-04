@@ -217,7 +217,7 @@ q.to_rql()   # "and(eq(schema,Person),or(eq(properties.name,jane),eq(group.count
 Query.from_rql(q.to_rql()).to_dict() == q.to_dict()   # True
 ```
 
-Fields use the wire spelling shared by every string surface: `properties.<name>`, `group.<name>`, `context.<name>`; meta fields (`schema`, `dataset`, `id`, ...) and `year` are bare. Any other bare name is read as a property. Comparators: `eq`, `ne` → `not`, `lt` / `le` / `gt` / `ge`, `in`, `out` → `not_in`, `like` / `ilike`.
+Fields use the wire spelling shared by every string surface: `properties.<name>`, `group.<name>`, `context.<name>`; meta fields (`schema`, `dataset`, `id`, ...) and `year` are bare, the year of one date property is `year.properties.<name>`. Any other bare name is read as a property. Comparators: `eq`, `ne` → `not`, `lt` / `le` / `gt` / `ge`, `in`, `out` → `not_in`, `like` / `ilike`.
 
 | RQL | ftmq node |
 |---|---|
@@ -237,6 +237,7 @@ Fields use the wire spelling shared by every string surface: `properties.<name>`
 | `count(id)` | `A(count=M("id"))` |
 | `aggregate(properties.beneficiary,sum(properties.amountEur))` | `A(sum=P("amountEur"), by=P("beneficiary"))` |
 | `aggregate(year,sum(properties.amountEur))` | `A(sum=P("amountEur"), by=Year())` |
+| `aggregate(year.properties.date,sum(properties.amountEur))` | `A(sum=P("amountEur"), by=Year(P("date")))` |
 | `select(properties.title,properties.fileName)` | `.select(P("title"), P("fileName"))` |
 
 The last four rows are [aggregations](./aggregation.md) and the [`select`](#selecting-properties) projection, placed next to the filter under the top-level `and`: `and(eq(schema,Payment),aggregate(properties.beneficiary,sum(properties.amountEur)))`.

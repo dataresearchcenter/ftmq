@@ -1730,6 +1730,105 @@
     }
   },
   {
+    "name": "facet_year_of_prop",
+    "dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "M",
+              "f": "schema",
+              "op": "eq",
+              "v": "Payment"
+            }
+          }
+        ]
+      },
+      "aggregations": [
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "year.properties.date"
+          ]
+        }
+      ],
+      "facet_sort": "sum:properties.amountEur",
+      "facet_size": {
+        "year.properties.date": 100
+      }
+    },
+    "params": {
+      "filter:schema": [
+        "Payment"
+      ],
+      "metric:sum": [
+        "properties.amountEur"
+      ],
+      "facet": [
+        "year.properties.date"
+      ],
+      "facet_sort": [
+        "sum:properties.amountEur"
+      ],
+      "facet_size:year.properties.date": [
+        "100"
+      ]
+    },
+    "string": "facet=year.properties.date&facet_size:year.properties.date=100&facet_sort=sum%3Aproperties.amountEur&filter:schema=Payment&metric:sum=properties.amountEur",
+    "rql": "and(eq(schema,Payment),aggregate(year.properties.date,sum(properties.amountEur)))",
+    "params_dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "M",
+              "f": "schema",
+              "op": "eq",
+              "v": "Payment"
+            }
+          }
+        ]
+      },
+      "aggregations": [
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "year.properties.date"
+          ]
+        }
+      ],
+      "facet_sort": "sum:properties.amountEur",
+      "facet_size": {
+        "year.properties.date": 100
+      }
+    },
+    "rql_dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "M",
+              "f": "schema",
+              "op": "eq",
+              "v": "Payment"
+            }
+          }
+        ]
+      },
+      "aggregations": [
+        {
+          "func": "sum",
+          "field": "properties.amountEur",
+          "by": [
+            "year.properties.date"
+          ]
+        }
+      ]
+    }
+  },
+  {
     "name": "facet_sort_asc",
     "dict": {
       "aggregations": [

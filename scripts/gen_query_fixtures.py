@@ -93,6 +93,11 @@ CASES: dict[str, Query] = {
     .aggregate(A(sum=P("amountEur"), by=P("beneficiary")), A(count=M("id"), by=Year()))
     .facet_size(P("beneficiary"), 50)
     .facet_size(Year(), 5),
+    "facet_year_of_prop": Query()
+    .where(M(schema="Payment"))
+    .aggregate(A(sum=P("amountEur"), by=Year(P("date"))))
+    .order_facets(sum=P("amountEur"))
+    .facet_size(Year(P("date")), 100),
     "facet_sort_asc": Query()
     .aggregate(A(count=M("id"), by=Year()))
     .order_facets(count=M("id"), ascending=True),

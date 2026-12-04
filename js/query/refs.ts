@@ -4,6 +4,8 @@ import { type Family } from "./leaves.js";
 export const PROPERTIES_PREFIX = "properties.";
 export const GROUP_PREFIX = "group.";
 export const CONTEXT_PREFIX = "context.";
+export const YEAR = "year";
+export const YEAR_PREFIX = `${YEAR}.`;
 
 // meta fields a ref can address (`schemata` is an is-a predicate, not a field)
 export const META_FIELDS = new Set([
@@ -40,8 +42,18 @@ export class Ref {
   }
 }
 
-/** The year dimension: `A({ count: M("id"), by: Year() })`. */
-export const Year = (): Ref => new Ref("Y", "year");
+/**
+ * The year dimension, of every date property (`Year()`) or of one
+ * (`Year(P("date"))` or `Year("date")`, wired as `year.properties.date`).
+ */
+export function Year(prop?: Ref | string): Ref {
+  if (prop === undefined) return new Ref("Y", YEAR);
+  const ref = typeof prop === "string" ? new Ref("P", prop) : prop;
+  if (ref.family !== "P") {
+    throw new QueryError(`Not a property: \`${ref.wire}\``);
+  }
+  return new Ref("Y", `${YEAR_PREFIX}${ref.wire}`);
+}
 
 /** Parse a wire spelling (see `Ref.wire`) into a ref. */
 export function refFromWire(value: string): Ref {
@@ -55,7 +67,14 @@ export function refFromWire(value: string): Ref {
     return new Ref("C", value.slice(CONTEXT_PREFIX.length));
   }
   if (META_FIELDS.has(value)) return new Ref("M", value);
-  if (value === "year") return Year();
+  if (value === YEAR) return Year();
+  if (value.startsWith(YEAR_PREFIX)) {
+    const field = value.slice(YEAR_PREFIX.length);
+    if (!field.startsWith(PROPERTIES_PREFIX)) {
+      throw new QueryError(`Not a property: \`${field}\` in \`${value}\``);
+    }
+    return Year(field.slice(PROPERTIES_PREFIX.length));
+  }
   throw new QueryError(`Unknown field: \`${value}\``);
 }
 

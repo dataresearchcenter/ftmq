@@ -152,33 +152,42 @@ def test_sql():
     q = q.aggregate(A(sum=P("amount")), A(max=P("date")))
     q = _literal(q.sql.aggregations)
     assert len(q.split("UNION")) == 2
-    assert "SELECT 'properties.date', 'max', max(test_table.value) AS max" in q
-    assert f"SELECT 'properties.amount', 'sum', sum({NUMERIC}) AS sum" in q
+    # a union column has one type: a value is in `number` or in `text`
+    assert (
+        "SELECT 'properties.date', 'max', CAST(NULL AS DOUBLE) AS number, "
+        "max(test_table.value) AS text" in q
+    )
+    assert (
+        f"SELECT 'properties.amount', 'sum', sum({NUMERIC}) AS number, "
+        "CAST(NULL AS VARCHAR) AS text" in q
+    )
 
     q = _literal(Query().aggregate(A(avg=P("amount"))).sql.aggregations)
-    assert f"SELECT 'properties.amount', 'avg', avg({NUMERIC}) AS avg" in q
+    assert f"SELECT 'properties.amount', 'avg', avg({NUMERIC}) AS number" in q
 
     # min / max over a numeric property read as numbers, not strings
     q = _literal(Query().aggregate(A(min=P("amount"))).sql.aggregations)
-    assert f"SELECT 'properties.amount', 'min', min({NUMERIC}) AS min" in q
+    assert f"SELECT 'properties.amount', 'min', min({NUMERIC}) AS number" in q
 
     # `count` stays over the raw values - it needs no arithmetic
     q = _literal(Query().aggregate(A(count=P("amount"))).sql.aggregations)
     assert (
-        "SELECT 'properties.amount', 'count', count(DISTINCT test_table.value) AS count"
+        "SELECT 'properties.amount', 'count', count(DISTINCT test_table.value) AS number"
         in q
     )
 
     q = _literal(Query().aggregate(A(count=P("location"))).sql.aggregations)
     assert (
         "SELECT 'properties.location', 'count', "
-        "count(DISTINCT test_table.value) AS count" in q
+        "count(DISTINCT test_table.value) AS number" in q
     )
 
     # a meta field aggregates its own column, not the `value` of a `prop = id`
     # row (which holds the *unresolved* entity id, i.e. referents)
     q = _literal(Query().aggregate(A(count=M("id"))).sql.aggregations)
-    assert "SELECT 'id', 'count', count(DISTINCT test_table.canonical_id) AS count" in q
+    assert (
+        "SELECT 'id', 'count', count(DISTINCT test_table.canonical_id) AS number" in q
+    )
     assert "test_table.prop = 'id'" not in q
 
     q = Query().where(P(date=2023))
@@ -218,7 +227,8 @@ def test_sql():
         FROM test_table
         WHERE test_table.prop_type = 'date'
         AND test_table.canonical_id IN (SELECT anon_2.canonical_id FROM anon_2))
-        SELECT 'properties.amountEur', 'max', anon_1.gval, max({NUMERIC}) AS max_1
+        SELECT 'properties.amountEur', 'max', anon_1.gval, max({NUMERIC}) AS number,
+        CAST(NULL AS VARCHAR) AS text
         FROM test_table JOIN anon_1 ON test_table.canonical_id = anon_1.cid
         WHERE test_table.prop = 'amountEur' GROUP BY anon_1.gval
         """,
@@ -951,7 +961,8 @@ def test_sql_facet_filter():
     first, second = res.split("UNION ALL")
     assert "anon_1 AS (SELECT anon_2.cid AS cid, anon_2.gval AS gval" in first
     # an entity count reads the pairs alone, a metric joins the statements
-    assert "count(DISTINCT anon_1.cid) AS count_1 FROM anon_1 GROUP BY" in first
+    assert "count(DISTINCT anon_1.cid) AS number" in first
+    assert "AS text FROM anon_1 GROUP BY" in first
     assert "FROM test_table JOIN anon_1 ON" in second
 
     # the total counts the passing group values, over the statement table
@@ -961,6 +972,12 @@ def test_sql_facet_filter():
         in total
     )
     assert "HAVING" in total
+    # the year of one date property reads only that property's rows
+    by_date = Query().aggregate(A(sum=P("amountEur"), by=Year(P("date"))))
+    res = " ".join(_literal(by_date.sql.grouped_aggregations(Year(P("date")))).split())
+    assert "substring(test_table.value, 1, 4) AS gval" in res
+    assert "test_table.prop = 'date'" in res and "prop_type" not in res
+
     # a facet the filter doesn't apply to
     by_year = ranged.aggregate(A(count=M("id"), by=Year()))
     assert by_year.sql.grouped_total(Year()) is None

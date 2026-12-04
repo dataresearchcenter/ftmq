@@ -116,6 +116,10 @@ def test_api_entities_filtered(api_client):
     res = api_client.get("/entities?filter:entity_id=eu-authorities-chafea")
     assert res.json()["total"] == 1
 
+    # only a property or a property-type group projects
+    for field in ("dataset", "year.properties.date"):
+        assert api_client.get(f"/entities?select={field}").status_code == 400
+
 
 def test_api_entities_paging(api_client):
     res = api_client.get("/entities?filter:dataset=donations&limit=10&offset=0")
@@ -342,6 +346,19 @@ def test_api_aggregation(api_client):
     assert year["total"] == len(year["values"])
     bucket_2011 = next(v for v in year["values"] if v["value"] == "2011")
     assert bucket_2011["count"] > 0
+
+    # the year of one date property: a payment's `date` is its only date here
+    res = api_client.get(
+        "/entities?filter:dataset=donations&filter:schema=Payment"
+        "&metric:count=id&facet=year.properties.date&limit=0"
+    )
+    assert res.json()["facets"]["year.properties.date"] == year
+    res = api_client.get("/entities?metric:count=id&facet=year.properties.name")
+    assert res.status_code == 400
+    # a facet only: the year can't be filtered by
+    for field in ("year", "year.properties.date"):
+        assert api_client.get(f"/entities?filter:{field}=2011").status_code == 400
+        assert api_client.get(f"/entities?rql=eq({field},2011)").status_code == 400
 
     # a bucket's `count` is its entity count, apart from its `metrics`
     res = api_client.get(

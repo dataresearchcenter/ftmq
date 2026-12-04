@@ -211,8 +211,9 @@ def get_network_projection(
 def get_node(entity_id: str) -> str:
     """The canonical id of a thing in the network."""
     node = get_store().linker.get_canonical(entity_id)
+    network = get_network()
     try:
-        get_network().get_thing(node)
+        network.get_thing(node)
     except KeyError:
         raise HTTPException(404, detail=[f"Entity `{entity_id}` not in the network."])
     return node

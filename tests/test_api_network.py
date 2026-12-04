@@ -98,6 +98,11 @@ def test_api_network_load(network_api, tmp_path, monkeypatch):
     store._get_network.cache_clear()
     with pytest.raises(ValueError):
         network_api.get(f"/network/pairs?{PAYMENTS}")
+    # ... nor a missing node, on the routes looking one up
+    np.savez(tmp_path / "network" / "ids.npz", version=1)
+    store._get_network.cache_clear()
+    with pytest.raises(KeyError):
+        network_api.get(f"/network/neighbors/{ALLIANZ_SE}?{PAYMENTS}")
 
 
 def test_api_network_params(network_api, monkeypatch):

@@ -273,6 +273,7 @@ class A:
         ```python
         A(sum=P("amountEur"), by=P("beneficiary"))
         A(count=M("id"), by=[G("countries"), Year()])
+        A(sum=P("amountEur"), by=Year(P("date")))
         A(sum=[P("amountEur"), P("amount")])
         ```
     """

@@ -112,6 +112,8 @@ def _resolve_field(rest: str) -> tuple[str, str]:
     if rest in ALEPH_META:
         return "M", ALEPH_META[rest]
     ref = ref_from_wire(rest)
+    if ref.family not in _FAMILIES:
+        raise QueryError(f"Not a filter field: `{rest}`")
     return ref.family, ref.key
 
 

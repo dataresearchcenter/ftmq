@@ -12,9 +12,12 @@ G("countries")      # a property-type group
 M("dataset")        # a meta field: id, entity_id, canonical_id, dataset, schema
 C("origin")         # a context / storage column
 Year()              # the year of any date-typed value (derived from `dates`)
+Year(P("date"))     # the year of one date property
 ```
 
 Bare strings are rejected (`P("topics")` is the property, `G("topics")` the group).
+
+`Year()` puts an entity into the year of each of its dates: a payment with a `date` in 2023 and a `startDate` in 2021 counts in both, so a sum per year adds its amount twice. `Year(P("date"))` reads only `date` and counts the payment once. Either takes the first four characters of the value, so `2023` and `2023-04-26` fall into one bucket, which holds the entity once. The year only groups and aggregates: to filter, use the date itself (`P(date__gte="2023")`).
 
 ## The `A` node
 
@@ -88,7 +91,7 @@ The result maps `function -> field -> value`, with a `groups` sub-mapping for gr
 
 In [`Query.to_dict`][ftmq.Query.to_dict] / [`from_dict`][ftmq.Query.from_dict] aggregations are a flat spec list: `[{"func": "sum", "field": "properties.amountEur", "by": ["year"]}, ...]` (`by` omitted when ungrouped).
 
-Fields use the filter wire spelling: `properties.<name>`, `group.<name>`, `context.<name>`; meta fields and `year` are bare. `filter:group.countries=de` and `facet=group.countries` address the same dimension.
+Fields use the filter wire spelling: `properties.<name>`, `group.<name>`, `context.<name>`; meta fields and `year` are bare, the year of one property is `year.properties.<name>`. `filter:group.countries=de` and `facet=group.countries` address the same dimension.
 
 [RQL](./query.md#rql) carries them losslessly via `sum`, `min`, `max`, `mean`, `count` and the `aggregate(groups..., funcs...)` grouping operator, next to the filter:
 

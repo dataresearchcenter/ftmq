@@ -165,10 +165,18 @@ class Query:
         self.aggregator: Aggregator | None = None
         self.sort = sort
         self.slice = slice
-        self.selection: tuple[Ref, ...] = tuple(sorted(set(selection or ())))
+        selected = set(selection or ())
+        for ref in selected:
+            if not isinstance(ref, (PropRef, GroupRef)):
+                raise QueryError(
+                    f"Cannot select `{getattr(ref, 'wire', ref)}`: only a property "
+                    "(`P`) or property-type group (`G`) can be projected"
+                )
+        self.selection: tuple[Ref, ...] = tuple(sorted(selected))
         self.facet_sort = facet_sort
         for ref, size in (facet_sizes or {}).items():
-            if not isinstance(size, int) or not 1 <= size <= MAX_COUNT:
+            valid = isinstance(size, int) and not isinstance(size, bool)
+            if not valid or not 1 <= size <= MAX_COUNT:
                 raise QueryError(f"Invalid facet size for `{ref.wire}`: `{size}`")
         self.facet_sizes: dict[Ref, int] = dict(sorted((facet_sizes or {}).items()))
         self.facet_filters: tuple[FacetFilter, ...] = tuple(
@@ -688,12 +696,6 @@ class Query:
         Raises:
             QueryError: For a ref of any other family.
         """
-        for ref in refs:
-            if not isinstance(ref, (PropRef, GroupRef)):
-                raise QueryError(
-                    f"Cannot select `{ref.wire}`: only a property "
-                    "(`P`) or property-type group (`G`) can be projected"
-                )
         return self._chain(selection=set(self.selection) | set(refs))
 
     def _project(self, entity: EntityProxy) -> EntityProxy:

@@ -405,8 +405,8 @@ def get_dehydrated_entity(e: Entity) -> ValueEntity:
         "id": e.id,
         "schema": e.schema.name,
         "properties": properties,
-        "datasets": list(e.datasets),
-        "referents": list(e.referents),
+        "datasets": list(getattr(e, "datasets", [])),
+        "referents": list(getattr(e, "referents", [])),
     }
     return make_entity(data, ValueEntity)
 
