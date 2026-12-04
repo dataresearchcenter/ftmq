@@ -40,6 +40,30 @@ def test_model_catalog_iterate(fixtures_path):
     assert tested
 
 
+def test_model_dataset_opensanctions(fixtures_path):
+    # an entry of the opensanctions catalog (its `index.json` plus `collections`)
+    ds = Dataset(from_uri=str(fixtures_path / "opensanctions_dataset.json"))
+    assert ds.name == "us_ofac_sdn"
+    assert ds.type == "source"
+    assert "sanctions" in ds.collections
+    assert ds.data is not None
+    assert ds.data.format == "XML"
+    assert ds.data.url.endswith("sdn_advanced.xml")
+    assert ds.last_change is not None
+    assert ds.last_change < ds.updated_at
+    assert ds.target_count and ds.target_count < ds.entity_count
+    assert ds.issue_count == 0
+    assert ds.issue_levels == {}
+    assert ds.result == "success"
+    assert ds.delta_url is not None
+    assert ds.delta_url.endswith(f"/{ds.version}/delta.json")
+    for url in (ds.index_url, ds.issues_url, ds.statistics_url):
+        assert url is not None and url.startswith("https://")
+    # round trip, and still a valid followthemoney dataset
+    assert Dataset(**ds.model_dump()) == ds
+    assert NKDataset(ds.model_dump()).name == ds.name
+
+
 def test_model_proxy():
     data = {
         "id": "foo-1",

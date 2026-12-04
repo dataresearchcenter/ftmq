@@ -52,7 +52,9 @@ make pre-commit
 
 **Query (`ftmq/query/`)**: The central query language (see [Query language](#query-language-ftmqquery) below). Chainable `.where()`, `.order_by()`, `.aggregate()`, `.select()`; slicing `q[10:20]`; applied via `q.apply(entity)` / `q.apply_iter(entities)`, or compiled to SQL via `q.sql` / `q.compile(source)`.
 
-**I/O (`ftmq/io.py`)**: `smart_read_proxies()` and `smart_write_proxies()` auto-detect source type (file, URL, store URI) and handle streaming. `smart_read_statements()` / `smart_write_statements()` are the same pair one level down, over raw statement streams (`csv` / `json` / `pack`) instead of entities - the store side of the resolver round trip.
+**I/O (`ftmq/io.py`)**: `smart_read_proxies()` and `smart_write_proxies()` auto-detect source type (file, URL, store URI) and handle streaming. `smart_read_statements()` / `smart_write_statements()` are the same pair one level down, over raw statement streams (`csv` / `json` / `pack`) instead of entities - the store side of the resolver round trip. `smart_read_proxies(..., delta_op=...)` reads delta files instead (`{"op", "entity"}` lines, OpenSanctions' `entities.delta.json`), the entities of `ADD` / `MOD` rows: a `DEL` row carries just the id. The op names are nomenklatura's (`nomenklatura.delta`).
+
+**Models (`ftmq/model/`)**: `Dataset` / `Catalog` extend followthemoney's `DatasetModel`. `Dataset` also carries the fields OpenSanctions publishes in a dataset's `index.json` (`type`, `collections`, `data`, `last_change`, `delta_url`, counts and artifact urls; taken from zavod's `CatalogDatasetModel`, all optional). `js/api/model.ts` mirrors the model by hand.
 
 ### Query language (`ftmq/query/`)
 
