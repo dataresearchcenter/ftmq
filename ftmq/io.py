@@ -9,6 +9,7 @@ from banal import is_listish
 from followthemoney import E, Statement, StatementEntity, ValueEntity
 from followthemoney.statement import CSV, PACK, read_statements
 from followthemoney.statement.serialize import get_statement_writer
+from nomenklatura.delta import DEL, OPS
 
 from ftmq.query import Query
 from ftmq.store import Store, get_store
@@ -60,6 +61,7 @@ def smart_read_proxies(
     uri: Uri | Iterable[Uri],
     query: Query | None = None,
     entity_type: Type[E] | None = ValueEntity,
+    delta_op: str | Iterable[str] | None = None,
     **store_kwargs: Any,
 ) -> Entities:
     """
@@ -86,25 +88,45 @@ def smart_read_proxies(
         q = Query().where(M(dataset="my_dataset"), M(schema="Person"))
         for proxy in smart_read_proxies("sqlite:///data/ftm.db", query=q):
             print(proxy.schema)
+
+        # added and modified entities of an OpenSanctions delta file
+        for proxy in smart_read_proxies("entities.delta.json", delta_op=["ADD", "MOD"]):
+            print(proxy.id)
         ```
 
     Args:
         uri: File-like uri or store uri or multiple uris
         query: Filter `Query` object
         entity_type: The entity class to read into (file-like sources only)
+        delta_op: Read delta files instead (file-like sources only): one
+            `{"op": ..., "entity": ...}` json object per line, as OpenSanctions
+            publishes them (`entities.delta.json`), yielding the entities of
+            the given operation(s), `ADD` and / or `MOD`. A `DEL` row carries
+            only the entity id, so it can't be read as an entity.
         **store_kwargs: Pass through configuration to statement store
 
     Yields:
         A generator of `Entity` instances
     """
     entity_type = entity_type or ValueEntity
+    ops: set[str] | None = None
+    if delta_op is not None:
+        ops = {delta_op} if isinstance(delta_op, str) else set(delta_op)
+        if DEL in ops:
+            raise ValueError(f"A `{DEL}` delta carries only the entity id.")
+        if not ops <= set(OPS):
+            raise ValueError(f"Invalid delta operation: `{', '.join(sorted(ops))}`")
     if is_listish(uri):
         for u in uri:
-            yield from smart_read_proxies(u, query, entity_type, **store_kwargs)
+            yield from smart_read_proxies(
+                u, query, entity_type, delta_op, **store_kwargs
+            )
         return
 
     store = smart_get_store(uri, **store_kwargs)
     if store is not None:
+        if ops is not None:
+            raise ValueError("`delta_op` applies to file-like sources only.")
         # `view()` would read only the "default" dataset of a store opened
         # without `dataset=`
         view = store.default_view()
@@ -114,6 +136,8 @@ def smart_read_proxies(
     q = query or Query()
     lines = smart_stream(uri)
     lines = (orjson.loads(line) for line in lines)
+    if ops is not None:
+        lines = (line["entity"] for line in lines if line["op"] in ops)
     proxies = (make_entity(line, entity_type) for line in lines)
     yield from q.apply_iter(proxies)
 
