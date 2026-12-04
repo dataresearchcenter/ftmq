@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import orjson
+import pytest
 from followthemoney import Statement, StatementEntity, ValueEntity
 
 from ftmq.io import (
@@ -10,6 +11,7 @@ from ftmq.io import (
     smart_write_proxies,
     smart_write_statements,
 )
+from ftmq.query import M, Query
 from ftmq.store import get_store
 from ftmq.types import Entity
 
@@ -35,6 +37,37 @@ def test_io_read(fixtures_path: Path):
     uris = [uri, uri]
     proxies = smart_read_proxies(uris)
     assert len([p for p in proxies]) == 302
+
+
+def test_io_read_deltas(fixtures_path: Path):
+    uri = fixtures_path / "entities.delta.json"
+
+    def ids(*args, **kwargs) -> list[str]:
+        return [e.id for e in smart_read_proxies(uri, *args, **kwargs)]
+
+    # `DEL` rows carry only the id and are never read
+    assert ids(delta_op=["ADD", "MOD"]) == ["delta-add", "delta-mod"]
+    assert ids(delta_op="ADD") == ["delta-add"]
+    assert ids(delta_op=("MOD",)) == ["delta-mod"]
+    proxies = smart_read_proxies([uri, uri], delta_op="ADD")
+    assert [e.id for e in proxies] == ["delta-add", "delta-add"]
+    q = Query().where(M(schema="Person"))
+    assert ids(query=q, delta_op=["ADD", "MOD"]) == ["delta-mod"]
+    for entity in smart_read_proxies(
+        uri, entity_type=StatementEntity, delta_op=["ADD", "MOD"]
+    ):
+        assert isinstance(entity, StatementEntity)
+        assert entity.datasets == {"test"}
+
+    with pytest.raises(ValueError):
+        ids(delta_op="DEL")
+    with pytest.raises(ValueError):
+        ids(delta_op=["ADD", "add"])
+    with pytest.raises(ValueError):
+        list(smart_read_proxies("memory://", delta_op="ADD"))
+    # an entities file reads as before
+    entities = list(smart_read_proxies(fixtures_path / "eu_authorities.ftm.json"))
+    assert len(entities) == 151
 
 
 def test_io_write(tmp_path: Path, proxies: list[Entity], fixtures_path: Path):

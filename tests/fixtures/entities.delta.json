@@ -1,0 +1,3 @@
+{"op": "ADD", "entity": {"id": "delta-add", "schema": "Company", "properties": {"name": ["ACME Inc."]}, "datasets": ["test"]}}
+{"op": "MOD", "entity": {"id": "delta-mod", "schema": "Person", "properties": {"name": ["Jane Doe"]}, "datasets": ["test"]}}
+{"op": "DEL", "entity": {"id": "delta-del"}}
