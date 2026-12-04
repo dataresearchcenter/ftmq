@@ -5,6 +5,7 @@ from anystore.io import logged_items
 from anystore.types import HttpUrlStr
 from followthemoney.dataset import DataPublisher
 from followthemoney.dataset.dataset import DatasetModel as _DatasetModel
+from followthemoney.dataset.util import DateTimeISO, Url
 from pydantic import AnyUrl
 from rigour.mime.types import FTM
 
@@ -15,6 +16,13 @@ from ftmq.types import Entities
 ContentType = Literal["documents", "structured", "mixed"]
 
 
+class DataSource(BaseModel):
+    """The source data a dataset is made from."""
+
+    url: Url
+    format: str | None = None
+
+
 class Dataset(BaseModel, _DatasetModel):
     prefix: str | None = None
     maintainer: DataPublisher | None = None
@@ -22,6 +30,26 @@ class Dataset(BaseModel, _DatasetModel):
     git_repo: AnyUrl | None = None
     content_type: ContentType | None = None
     uri: str | None = None
+
+    # published by OpenSanctions in a dataset's `index.json`
+    type: str | None = None
+    """`source`, `collection` or `external`"""
+    collections: list[str] = []
+    """The collections this dataset is part of"""
+    data: DataSource | None = None
+    last_change: DateTimeISO | None = None
+    """The most recent change of an entity"""
+    target_count: int | None = None
+    issue_count: int | None = None
+    issue_levels: dict[str, int] = {}
+    result: str | None = None
+    """The outcome of the last export run, `success` or `failure`"""
+    index_url: Url | None = None
+    issues_url: Url | None = None
+    statistics_url: Url | None = None
+    delta_url: Url | None = None
+    """`{"versions": {<version>: <url>}}` of the recent delta files, read them
+    with `smart_read_proxies(..., delta_op=...)`"""
 
     def iterate(self) -> Entities:
         from ftmq.io import smart_read_proxies  # FIXME circular import

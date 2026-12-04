@@ -64,6 +64,11 @@ export interface IDatasetStats {
 
 export type TContentType = "documents" | "structured" | "mixed";
 
+export interface IDataSource {
+  readonly url: string;
+  readonly format?: string | null;
+}
+
 export interface IDataset {
   readonly name: string;
   readonly title?: string | null;
@@ -87,6 +92,19 @@ export interface IDataset {
   readonly uri?: string | null;
   readonly tags?: string[];
   readonly children?: string[];
+  // published by OpenSanctions in a dataset's `index.json`
+  readonly type?: string | null;
+  readonly collections?: string[];
+  readonly data?: IDataSource | null;
+  readonly last_change?: string | null;
+  readonly target_count?: number | null;
+  readonly issue_count?: number | null;
+  readonly issue_levels?: Record<string, number>;
+  readonly result?: string | null;
+  readonly index_url?: string | null;
+  readonly issues_url?: string | null;
+  readonly statistics_url?: string | null;
+  readonly delta_url?: string | null;
 }
 
 export interface ICatalog {
