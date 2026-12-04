@@ -12,15 +12,19 @@ from sqlalchemy import (
     BooleanClauseList,
     Column,
     ColumnElement,
+    Double,
     MetaData,
     Select,
+    String,
     and_,
     case,
+    cast,
     desc,
     distinct,
     func,
     literal_column,
     not_,
+    null,
     or_,
     select,
     text,
@@ -629,10 +633,12 @@ class Sql:
 
     @lookup.register
     def _(self, ref: YearRef) -> Lookup:
-        return Lookup(
-            func.substring(self.table.c.value, 1, 4),
-            self.table.c.prop_type == str(ref.prop_type),
+        rows = (
+            self.table.c.prop_type == str(ref.prop_type)
+            if ref.prop is None
+            else self.table.c.prop == ref.prop.key
         )
+        return Lookup(func.substring(self.table.c.value, 1, 4), rows)
 
     @lookup.register
     def _(self, ref: ContextRef) -> Lookup:
@@ -682,10 +688,20 @@ class Sql:
             value = numeric_value(value)
         return getattr(func, agg.func)(value)
 
+    @staticmethod
+    def _typed(agg: Agg, value: Any) -> tuple[Any, Any]:
+        """An aggregate as a `(number, text)` column pair, the other one `NULL`:
+        the specs share a union, whose columns have one type each."""
+        if agg.func == "count" or agg.ref.is_numeric:
+            return value.label("number"), cast(null(), String).label("text")
+        return cast(null(), Double).label("number"), value.label("text")
+
     @cached_property
     def aggregations(self) -> Select:
+        """Every ungrouped spec as one unioned select of `(field, func, number,
+        text)` rows, the value in `number` or `text` by its type."""
         qs = [
-            select(*self._tags(agg), self._aggregator(agg)).where(
+            select(*self._tags(agg), *self._typed(agg, self._aggregator(agg))).where(
                 *self.lookup(agg.ref).clauses, self._shared_clause
             )
             for agg in self._specs
@@ -697,8 +713,9 @@ class Sql:
     ) -> Select:
         """Every aggregation spec grouped by `grouper`, as one unioned select.
 
-        Rows are `(field, func, group_value, value)`. Specs aggregate over the
-        distinct `(entity, group value)` pairs of the matching entities, so a
+        Rows are `(field, func, group_value, number, text)`, the value in
+        `number` or `text` by its type. Specs aggregate over the distinct
+        `(entity, group value)` pairs of the matching entities, so a
         multi-valued group property does not multiply rows. Group values failing
         the query's facet filters are left out.
 
@@ -723,8 +740,9 @@ class Sql:
         for agg in self._specs:
             if grouper in agg.groups:
                 grouped = self._grouped_value(agg, pairs)
-                columns = grouped.selected_columns
-                qs.append(grouped.with_only_columns(*self._tags(agg), *columns))
+                gval, value = grouped.selected_columns
+                columns = (*self._tags(agg), gval, *self._typed(agg, value))
+                qs.append(grouped.with_only_columns(*columns))
         return union_all(*qs)
 
     def grouped_total(self, grouper: Ref) -> Select | None:

@@ -12,6 +12,7 @@ import {
   P,
   Query,
   QueryError,
+  refFromWire,
   Year,
 } from "../query/index.js";
 
@@ -223,10 +224,27 @@ test("a family marker with a bare field name builds a reference", () => {
   assert.equal(M("dataset").wire, "dataset");
   assert.equal(C("origin").wire, "context.origin");
   assert.equal(Year().wire, "year");
+  assert.equal(Year(P("date")).wire, "year.properties.date");
+  assert.equal(Year("date").wire, "year.properties.date");
+  assert.equal(
+    refFromWire("year.properties.date").wire,
+    "year.properties.date",
+  );
+  assert.throws(() => Year(G("dates")), QueryError);
+  assert.throws(() => refFromWire("year.group.dates"), QueryError);
+  assert.throws(() => refFromWire("year.year.properties.date"), QueryError);
   // `topics` is both a property and a group: the marker disambiguates
   assert.equal(P("topics").wire, "properties.topics");
   assert.equal(G("topics").wire, "group.topics");
   assert.throws(() => M("nope"), QueryError);
+});
+
+test("the year is a facet, not a filter field", () => {
+  for (const field of ["year", "year.properties.date"]) {
+    for (const key of [`filter:${field}`, `exclude:${field}`]) {
+      assert.throws(() => Query.fromParams({ [key]: ["2011"] }), QueryError);
+    }
+  }
 });
 
 // mirrors `test_aggregate_params` in tests/test_query.py; no fixture, since
@@ -277,6 +295,17 @@ test("select builds a projection alongside the filter tree", () => {
   );
   // no projection serializes nothing
   assert.equal("select" in new Query().where(P({ name: "x" })).toDict(), false);
+  // only a property or a property-type group projects, on every surface
+  for (const ref of [M("dataset"), C("origin"), Year(), Year(P("date"))]) {
+    assert.throws(() => new Query().select(ref), QueryError);
+    assert.throws(() => Query.fromDict({ select: [ref.wire] }), QueryError);
+    assert.throws(() => Query.fromParams({ select: [ref.wire] }), QueryError);
+    assert.throws(() => Query.fromRql(`select(${ref.wire})`), QueryError);
+  }
+  assert.deepEqual(
+    new Query().select(G("countries")).selection.map((r) => r.wire),
+    ["group.countries"],
+  );
 });
 
 test("facetSize sets the buckets of a facet", () => {

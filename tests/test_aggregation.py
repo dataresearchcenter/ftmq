@@ -43,6 +43,11 @@ def test_agg_refs():
     assert G("countries").wire == "group.countries"
     assert M("dataset").wire == "dataset"
     assert Year().wire == "year"
+    # the year of one date property only, by ref or name
+    assert Year(P("date")).wire == "year.properties.date"
+    assert Year("date") == Year(P("date")) != Year()
+    with pytest.raises(QueryError):
+        Year(P("name"))  # not a date
     # `topics` is both a property and a property-type group - a name alone
     # cannot say which, the marker can
     assert P("topics") != G("topics")

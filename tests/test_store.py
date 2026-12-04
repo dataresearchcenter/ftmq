@@ -1189,6 +1189,94 @@ def test_store_numeric_aggregation_agrees_with_memory(tmp_path):
         assert res["count"]["id"] == len(entities) == store.default_view().count(q)
 
 
+def test_store_year_of_one_property(tmp_path):
+    # `Year()` counts a payment in the year of each of its dates, `Year(P("date"))`
+    # only in that of its `date`, whatever the precision of the value
+    def payment(i: int, amount: str, **dates: str) -> StatementEntity:
+        properties = {"amountEur": [amount], **{k: v.split() for k, v in dates.items()}}
+        return make_entity(
+            {"id": f"pay-{i}", "schema": "Payment", "properties": properties},
+            StatementEntity,
+            "years",
+        )
+
+    entities = [
+        payment(1, "100", date="2023", startDate="2021-01-01", endDate="2025-12-31"),
+        payment(2, "10", date="2023-04-26"),
+        payment(3, "1", date="2024-01-02", startDate="2023-01-01"),
+        payment(4, "1000"),
+        # two dates of one year are still one payment of that year
+        payment(5, "7", date="2026-01-01 2026-06-01", endDate="2026-12-31"),
+    ]
+    q = (
+        Query()
+        .where(M(schema="Payment"))
+        .aggregate(A(sum=P("amountEur"), by=[Year(), Year(P("date"))]))
+    )
+    scope = get_scope_dataset("years")
+    stores: dict[str, Store] = {
+        "memory": MemoryStore(dataset=scope, linker=get_resolver()),
+        "sqlite": SQLStore(
+            dataset=scope, linker=get_resolver(), uri=f"sqlite:///{tmp_path}/y.db"
+        ),
+        "duckdb": DuckDBStore(
+            dataset=scope, linker=get_resolver(), uri=f"duckdb://{tmp_path}/y.duckdb"
+        ),
+        "lake": LakeStore(dataset=scope, linker=get_resolver(), uri=tmp_path / "lake"),
+    }
+    for name, store in stores.items():
+        with store.writer() as bulk:
+            for proxy in entities:
+                bulk.add_entity(proxy)
+        groups = store.default_view().aggregations(q)["groups"]
+        by_date = groups["year.properties.date"]["sum"]["properties.amountEur"]
+        assert by_date == {"2023": 110, "2024": 1, "2026": 7}, name
+        by_any = groups["year"]["sum"]["properties.amountEur"]
+        assert by_any == {
+            "2021": 100,
+            "2023": 111,
+            "2024": 1,
+            "2025": 100,
+            "2026": 7,
+        }, name
+
+
+def test_store_aggregation_value_types(tmp_path, donations):
+    # a text metric next to numeric ones: the sql backends union the specs of a
+    # query, and still answer a number as a number, a count as an int
+    by = Year(P("date"))
+    q = (
+        Query()
+        .where(M(schema="Payment"))
+        .aggregate(A(max=P("date"), sum=P("amountEur"), count=M("id"), by=by))
+        .facet_size(by, 2)
+    )
+    stores: dict[str, Store] = {
+        "memory": get_store("memory://"),
+        "sqlite": get_store(f"sqlite:///{tmp_path}/t.db"),
+        "duckdb": get_store(f"duckdb://{tmp_path}/t.duckdb"),
+        "lake": LakeStore(uri=tmp_path / "lake"),
+    }
+    for name, store in stores.items():
+        with store.writer() as bulk:
+            for proxy in donations:
+                bulk.add_entity(proxy)
+        res = store.default_view().aggregations(q)
+        groups = res["groups"][by.wire]
+        assert res["max"] == {"properties.date": "2011-12-29"}, name
+        assert groups["max"]["properties.date"] == {
+            "2008": "2008-12-31",
+            "2009": "2009-12-28",
+        }, name
+        sums = {"all": res["sum"]["properties.amountEur"]}
+        sums.update(groups["sum"]["properties.amountEur"])
+        assert sums == {"all": 40589689.15, "2008": 6002766, "2009": 6451130}, name
+        assert all(type(v) is float for v in sums.values()), name
+        counts = {"all": res["count"]["id"], **groups["count"]["id"]}
+        assert counts == {"all": 290, "2008": 49, "2009": 46}, name
+        assert all(type(v) is int for v in counts.values()), name
+
+
 def test_store_numeric_aggregation_skips_non_numeric(tmp_path):
     # a value that isn't a number at all (an unmigrated store, or one written
     # with `cast_types=False`) must not fail the aggregation: the sql backends

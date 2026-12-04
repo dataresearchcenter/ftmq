@@ -1,6 +1,6 @@
 from collections import defaultdict
-from decimal import Decimal
 from functools import cached_property
+from typing import Any
 
 from anystore.util import clean_dict
 from followthemoney import model
@@ -22,10 +22,13 @@ THINGS = sorted(k for k, s in model.schemata.items() if s.is_a("Thing"))
 INTERVALS = sorted(k for k, s in model.schemata.items() if s.is_a("Interval"))
 
 
-def clean_agg_value(value: str | Decimal) -> str | float | int | None:
-    if isinstance(value, Decimal):
-        return float(value)
-    return value
+def clean_agg_value(
+    func: str, number: Any, text: str | None
+) -> str | float | int | None:
+    """An aggregate off the `(number, text)` columns of its row."""
+    if number is None:
+        return text
+    return int(number) if func == "count" else float(number)
 
 
 class SQLQueryView(View, nk.SQLView):
@@ -92,8 +95,8 @@ class SQLQueryView(View, nk.SQLView):
         sql = self._sql(query)
         res: AggregatorResult = defaultdict(dict)
 
-        for field, func, value in self.store._execute(sql.aggregations, stream=False):
-            res[func][field] = clean_agg_value(value)
+        for field, func, *value in self.store._execute(sql.aggregations, stream=False):
+            res[func][field] = clean_agg_value(func, *value)
 
         if sql.group_props:
             res["groups"] = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
@@ -102,10 +105,12 @@ class SQLQueryView(View, nk.SQLView):
                 limit = query.get_facet_size(ref)
                 offset = query.get_facet_offset(ref)
                 grouped = sql.grouped_aggregations(ref, limit=limit, offset=offset)
-                for field, func, group, value in self.store._execute(
+                for field, func, group, *value in self.store._execute(
                     grouped, stream=False
                 ):
-                    res["groups"][ref.wire][func][field][group] = clean_agg_value(value)
+                    res["groups"][ref.wire][func][field][group] = clean_agg_value(
+                        func, *value
+                    )
                 total = sql.grouped_total(ref)
                 if total is not None:
                     for (count,) in self.store._execute(total, stream=False):

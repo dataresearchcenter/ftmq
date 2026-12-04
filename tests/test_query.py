@@ -326,7 +326,7 @@ def test_order_and_slice():
     # only a property is sortable, and only by reference
     with pytest.raises(QueryError):
         Query().order_by(P("nosuchprop"))
-    for ref in (M("id"), G("dates"), C("origin"), Year()):
+    for ref in (M("id"), G("dates"), C("origin"), Year(), Year(P("date"))):
         with pytest.raises(QueryError):
             Query().order_by(ref)
     with pytest.raises(QueryError):
@@ -421,6 +421,26 @@ def test_aggregate_params():
     # parsed straight from openaleph-style params
     q = Query.from_params({"metric:avg": ["properties.amountEur"], "facet": ["year"]})
     assert q.aggregations == set(A(avg=P("amountEur"), by=Year()).aggs)
+    q = Query.from_params(
+        {"metric:sum": ["properties.amountEur"], "facet": ["year.properties.date"]}
+    )
+    assert q.aggregations == set(A(sum=P("amountEur"), by=Year(P("date"))).aggs)
+    assert Query.from_string(q.to_string()).aggregations == q.aggregations
+    for field in (
+        "year.properties.name",
+        "year.group.dates",
+        "year.dataset",
+        "year." * 2000 + "properties.date",
+    ):
+        with pytest.raises(QueryError):
+            Query.from_params({"metric:count": ["id"], "facet": [field]})
+    # the year is a dimension to group by, not a filter field
+    for field in ("year", "year.properties.date"):
+        for key in (f"filter:{field}", f"exclude:{field}", f"filter:gte:{field}"):
+            with pytest.raises(QueryError):
+                Query.from_params({key: ["2011"]})
+        with pytest.raises(QueryError):
+            Query.from_rql(f"eq({field},2011)")
 
     # a `facet` with no `metric:` groups an entity count - dropping it would
     # discard the param in silence and answer with empty facets
@@ -495,6 +515,8 @@ def test_facet_size():
         q.facet_size(P("beneficiary"), 0)
     with pytest.raises(QueryError):  # outside sql's bigint
         q.facet_size(P("beneficiary"), 10**15)
+    with pytest.raises(QueryError):
+        q.facet_size(P("beneficiary"), True)
     for values in (["x"], ["1", "2"], ["²"], ["9" * 16], [""]):
         with pytest.raises(QueryError):
             Query.from_params({"facet": ["year"], "facet_size:year": values})
@@ -686,6 +708,9 @@ def test_rql_aggregations():
         Query().aggregate(A(max=P("amountEur"), by=[P("country"), Year()])).to_rql()
         == "aggregate(properties.country,year,max(properties.amountEur))"
     )
+    q = Query().aggregate(A(sum=P("amountEur"), by=Year(P("date"))))
+    assert q.to_rql() == "aggregate(year.properties.date,sum(properties.amountEur))"
+    assert Query.from_rql(q.to_rql()).aggregations == q.aggregations
 
     # filter + aggregation sit side by side under the top-level `and`
     q = (
@@ -758,9 +783,18 @@ def test_select_projection():
     assert q.q == Query().where(M(schemata="Document")).q
 
     # only the families addressing the `prop` / `prop_type` column project
-    for ref in (M("dataset"), M("id"), C("origin"), Year()):
-        with pytest.raises(QueryError):
-            Query().select(ref)
+    for ref in (M("dataset"), M("id"), C("origin"), Year(), Year(P("date"))):
+        for build in (
+            lambda: Query().select(ref),
+            lambda: Query(selection=[ref]),
+            lambda: Query.from_dict({"select": [ref.wire]}),
+            lambda: Query.from_params({"select": [ref.wire]}),
+            lambda: Query.from_rql(f"select({ref.wire})"),
+        ):
+            with pytest.raises(QueryError):
+                build()
+    with pytest.raises(QueryError):
+        Query().select("title")
     assert Query().select(G("countries")).selection == (GroupRef("countries"),)
 
     # the wire spelling is the one the filter grammar uses

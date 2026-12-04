@@ -76,7 +76,7 @@ Schema / property / group names are not validated client-side; the api answers a
 
 ### Aggregations
 
-Add `A(...)` nodes and read the response `metrics` (ungrouped) and `facets` (grouped); `.slice(0, 0)` returns only the aggregations. Fields are references (`M` / `P` / `G` / `C` called with a bare field name, plus `Year()`), keyed in the response by their wire spelling.
+Add `A(...)` nodes and read the response `metrics` (ungrouped) and `facets` (grouped); `.slice(0, 0)` returns only the aggregations. Fields are references (`M` / `P` / `G` / `C` called with a bare field name, plus `Year()` or `Year(P("date"))`), keyed in the response by their wire spelling.
 
 ```ts
 import { Query, M, P, A, Year } from "@dataresearchcenter/ftmq";

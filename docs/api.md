@@ -159,7 +159,7 @@ The api speaks the Aleph / OpenAleph filter grammar ([`Query.from_params`](./que
 
 Aggregations ride on the entities query: `metric:<func>=<field>`, grouped by `facet=<field>`. Ungrouped ones are returned in `metrics`, grouped ones in `facets`; `limit=0` returns only those (plus `total`).
 
-`metric:` and `facet` use the `filter:` field spelling (`properties.<name>`, `group.<name>`, `context.<name>`, bare meta fields and `year`), and the response keys metrics the same way. A bare `facet` groups an entity count: `?facet=group.countries` is short for `?metric:count=id&facet=group.countries`, and `metric:count=id` equals the response `total`.
+`metric:` and `facet` use the `filter:` field spelling (`properties.<name>`, `group.<name>`, `context.<name>`, bare meta fields and `year`, or `year.properties.<name>` for the year of one date property), and the response keys metrics the same way. A bare `facet` groups an entity count: `?facet=group.countries` is short for `?metric:count=id&facet=group.countries`, and `metric:count=id` equals the response `total`.
 
 Each facet bucket carries its entity `count` and the requested metrics under `metrics` (`{field: {func: value}}`). Buckets are ranked by entity count, or by a metric with `facet_sort=<func>:<field>[:asc]` (descending by default, buckets without that metric last). Each facet returns its top 20 buckets, or `facet_size:<field>=N` (at most `FTMQ_API_MAX_FACET_SIZE`, 50, unless the request carries the `api_key`); the facet's `total` counts all its distinct values.
 
