@@ -21,7 +21,7 @@
     "url": "git+https://github.com/dataresearchcenter/ftmq.git"
   },
   "author": "Simon Wörpel <simon.woerpel@pm.me>",
-  "license": "AGPLv3+",
+  "license": "AGPL-3.0-or-later",
   "bugs": {
     "url": "https://github.com/dataresearchcenter/ftmq/issues"
   },
