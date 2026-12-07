@@ -23,6 +23,7 @@ nav:
     - ftmq.network: reference/network.md
     - ftmq.api: reference/api.md
     - ftmq.util: reference/util.md
+  - Changelog: changelog.md
 theme:
   name: material
   logo: https://darcdn.et/style/logos/darc/svg/DARC-Logo-RGB-Horizontal-Neg.svg
