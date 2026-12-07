@@ -64,13 +64,21 @@ mypy = "^2.4.0"
 pre-commit = "^4.7.0"
 flake8 = ">=6.1,<8.0"
 ipdb = "^0.13.13"
-bump2version = "^1.0.1"
+commitizen = "^4.20.1"
 zensical = "^0.1.4"
 mkdocs-autorefs = "^1.4.5"
 mkdocstrings-python = "^2.0.11"
 mkdocs-click = "^0.9.0"
 anystore = {extras = ["http", "s3"], version = "^1.6.0"}
 httpx = "^0.29.0"
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version_provider = "pep621"
+version_files = ["VERSION", "ftmq/__init__.py:__version__"]
+tag_format = "v$version"
+update_changelog_on_bump = true
+changelog_start_rev = "v5.4.0"
 
 [build-system]
 requires = ["poetry-core"]
