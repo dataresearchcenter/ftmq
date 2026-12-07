@@ -1,6 +1,6 @@
 [project]
 name = "ftmq"
-version = "5.4.0"
+version = "5.5.0"
 description = "followthemoney query dsl and io helpers"
 authors = [{ name = "Simon Wörpel", email = "simon.woerpel@pm.me" }]
 license = "AGPL-3.0-or-later"
