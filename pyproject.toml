@@ -75,10 +75,14 @@ httpx = "^0.29.0"
 [tool.commitizen]
 name = "cz_conventional_commits"
 version_provider = "pep621"
-version_files = ["VERSION", "ftmq/__init__.py:__version__"]
+version_scheme = "semver2"
+version_files = ["VERSION", "ftmq/__init__.py:__version__", "package.json:\"version\""]
 tag_format = "v$version"
+annotated_tag = true
 update_changelog_on_bump = true
 changelog_start_rev = "v5.4.0"
+# package-lock.json carries the version too
+pre_bump_hooks = ["npm install --package-lock-only --ignore-scripts", "git add package-lock.json"]
 
 [build-system]
 requires = ["poetry-core"]
