@@ -157,13 +157,11 @@ jobs:
       run: sudo apt-get install pkg-config libleveldb-dev
     - name: Install dependencies
       run: poetry install --with dev
-    - name: Build docs
-      run: poetry run zensical build
-    - name: Push docs
+    - name: Build and push docs
       env:
         PUTFS_API_KEY: ${{ secrets.PUTFS_API_KEY }}
         PUTFS_API_SECRET: ${{ secrets.PUTFS_API_SECRET }}
-      run: pipx run --spec "putfs[client]" putfs sync --delete ./site putfs://static.darc.host/darc.li/docs/ftmq
+      run: poetry run make documentation
 
   release:
     needs: [publish, publish-npm]
