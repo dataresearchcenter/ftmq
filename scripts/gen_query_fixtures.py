@@ -51,6 +51,8 @@ CASES: dict[str, Query] = {
     ),
     "negation": Query().where(~P(name__ilike="jane")),
     "ranges": Query().where(P(date__gte="2023"), P(amountEur__lt="1000")),
+    # a numeric bound stays a string on every surface
+    "numeric_range": Query().where(P(fileSize__gte=100), P(fileSize__lt=2500.5)),
     "prefix": Query().where(M(canonical_id__startswith="eu-")),
     "reverse": Query().where(G(entities="some-id")),
     "context": Query().where(C(origin="crawl")),

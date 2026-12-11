@@ -110,7 +110,7 @@ This decides which entities match, not what comes back: a matching entity is ass
 Any lookup takes a `__<comparator>` suffix (default equals):
 
 - `eq` (default) / `not` - (not) equals
-- `gt` / `gte` / `lt` / `lte` - greater / lower (or equal)
+- `gt` / `gte` / `lt` / `lte` - greater / lower (or equal). On a numeric property (`amountEur`, `fileSize`, ...) they compare numbers and the bound must be one; anything else compares as strings, which suits ISO dates
 - `in` / `not_in` - value (not) in a list
 - `like` / `ilike` - (case-insensitive) substring match; `notlike` / `notilike` negate it. `%` and `_` in the value match literally
 - `startswith` / `endswith`
@@ -196,7 +196,7 @@ for proxy in view.query(q):
 
     On SQLite, `like` is case-insensitive for ASCII (SQLite's `LIKE` collation), unlike in memory and on DuckDB.
 
-    Numeric aggregations and sorting read the text `value` column with an error-tolerant cast: a value that isn't a number reads as `NULL` and is skipped, as in memory. Display-formatted amounts (`"324,687.00"`) read as `NULL` too; migrate such a store with `ftmq statements cast-types`.
+    Numeric aggregations, sorting and bounds (`P(amountEur__gte=1000)`) read the text `value` column with an error-tolerant cast: a value that isn't a number reads as `NULL` and is skipped, as in memory. Display-formatted amounts (`"324,687.00"`) read as `NULL` too; migrate such a store with `ftmq statements cast-types`.
 
 ## Serialization
 

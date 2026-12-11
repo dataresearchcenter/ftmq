@@ -11,6 +11,7 @@ Leaf conditions, one family per statement-table column they target:
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from math import isfinite
 from typing import Any, Callable, Iterable, Iterator, TypedDict
 
 from banal import as_bool, ensure_list, hash_data, is_listish
@@ -18,6 +19,7 @@ from followthemoney import model
 from followthemoney.property import Property
 from followthemoney.proxy import EntityProxy
 from followthemoney.schema import Schema
+from followthemoney.types import registry
 
 from ftmq.query.exceptions import QueryError
 from ftmq.query.refs import (
@@ -347,7 +349,11 @@ class CanonicalIdLeaf(IdLeaf):
 
 
 class PropertyLeaf(RefLeaf):
-    """Matches a specific FtM property value (the `prop` column)."""
+    """Matches a specific FtM property value (the `prop` column).
+
+    A bound (`gt` / `gte` / `lt` / `lte`) on a numeric property compares numbers;
+    a value that isn't one never matches.
+    """
 
     family = "P"
 
@@ -355,6 +361,27 @@ class PropertyLeaf(RefLeaf):
         super().__init__(value, comparator)
         self.ref = PropRef(prop)
         self.key = self.ref.key
+        self.number: float | None = None
+        if self.ref.is_numeric and self.comparator in ORDERED_COMPARATORS:
+            self.number = self._parse_bound()
+
+    def _parse_bound(self) -> float:
+        # not `registry.number`: it reads `1e+16` as 1 with a unit
+        try:
+            number = float(self.value)
+        except (TypeError, ValueError):
+            number = float("nan")
+        if not isfinite(number):
+            raise QueryError(f"Invalid number for `{self.wire}`: `{self.value}`")
+        return number
+
+    def match(self, value: Any) -> bool:
+        if self.number is None:
+            return super().match(value)
+        number = registry.number.to_number(value)
+        return number is not None and bool(
+            MATCHERS[self.comparator](number, self.number)
+        )
 
 
 class GroupLeaf(RefLeaf):

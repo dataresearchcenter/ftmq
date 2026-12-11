@@ -582,6 +582,85 @@
     }
   },
   {
+    "name": "numeric_range",
+    "dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "P",
+              "f": "fileSize",
+              "op": "gte",
+              "v": "100"
+            }
+          },
+          {
+            "leaf": {
+              "t": "P",
+              "f": "fileSize",
+              "op": "lt",
+              "v": "2500.5"
+            }
+          }
+        ]
+      }
+    },
+    "params": {
+      "filter:gte:properties.fileSize": [
+        "100"
+      ],
+      "filter:lt:properties.fileSize": [
+        "2500.5"
+      ]
+    },
+    "string": "filter:gte:properties.fileSize=100&filter:lt:properties.fileSize=2500.5",
+    "rql": "and(ge(properties.fileSize,100),lt(properties.fileSize,2500.5))",
+    "params_dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "P",
+              "f": "fileSize",
+              "op": "gte",
+              "v": "100"
+            }
+          },
+          {
+            "leaf": {
+              "t": "P",
+              "f": "fileSize",
+              "op": "lt",
+              "v": "2500.5"
+            }
+          }
+        ]
+      }
+    },
+    "rql_dict": {
+      "q": {
+        "and": [
+          {
+            "leaf": {
+              "t": "P",
+              "f": "fileSize",
+              "op": "gte",
+              "v": "100"
+            }
+          },
+          {
+            "leaf": {
+              "t": "P",
+              "f": "fileSize",
+              "op": "lt",
+              "v": "2500.5"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
     "name": "prefix",
     "dict": {
       "q": {
