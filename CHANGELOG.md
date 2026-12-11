@@ -1,3 +1,10 @@
+## v5.5.1 (2026-12-11)
+
+### Fix
+
+- **query**: numeric compare for numeric types
+- **ci**: tweak documentation build
+
 ## v5.5.0 (2026-12-07)
 
 ### Feat
