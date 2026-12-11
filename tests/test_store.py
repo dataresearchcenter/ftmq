@@ -1651,3 +1651,52 @@ def test_store_preserving_linker():
     assert linker.get_canonical("b-9") == "b-9"
 
     assert get_preserving_linker() is get_preserving_linker()
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite", "duckdb", "lake"])
+def test_store_numeric_bounds(tmp_path, backend):
+    """Bounds on a numeric property compare numbers, in memory and in every store."""
+    values = {
+        "fileSize": ["5", "20", "99", "100", "1000", "12345", "-3", "n/a", "nan"],
+        "area": ["52.12345", "52.12349", "2000000000000000"],
+    }
+    schemata = {"fileSize": "Document", "area": "RealEstate"}
+    data = [(v, prop, [v]) for prop, vs in values.items() for v in vs]
+    # neither value is inside 100..1000
+    data.append(("multi", "fileSize", ["7", "5000"]))
+    entities = [
+        make_entity(
+            {"id": id_, "schema": schemata[prop], "properties": {prop: vs}},
+            StatementEntity,
+            "bounds",
+        )
+        for id_, prop, vs in data
+    ]
+    uris = {
+        "memory": "memory://",
+        "sqlite": f"sqlite:///{tmp_path}/bounds.db",
+        "duckdb": f"duckdb://{tmp_path}/bounds.duckdb",
+        "lake": f"lake+{tmp_path}/lake",
+    }
+    store = get_store(uris[backend], dataset="bounds")
+    with store.writer() as bulk:
+        for entity in entities:
+            bulk.add_entity(entity)
+    view = store.default_view()
+
+    def ids(q: Query) -> set[str]:
+        res = {e.id for e in view.query(q)}
+        assert res == {e.id for e in entities if q.apply(e)}
+        assert view.count(q) == len(res)
+        return res
+
+    large = {"100", "1000", "12345", "multi"}
+    assert ids(Query().where(P(fileSize__gte=100))) == large
+    assert ids(Query.from_rql("ge(properties.fileSize,100)")) == large
+    assert ids(Query().where(P(fileSize__gt=100))) == large - {"100"}
+    assert ids(Query().where(P(fileSize__lt="5.5"))) == {"5", "-3"}
+    window = Query().where(P(fileSize__gte=100), P(fileSize__lte=1000))
+    assert ids(window) == {"100", "1000"}
+    # float precision, not duckdb's DECIMAL(18,3)
+    precise = Query().where(P(area__gt=52.12345))
+    assert ids(precise) == {"52.12349", "2000000000000000"}

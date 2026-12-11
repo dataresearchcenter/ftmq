@@ -163,6 +163,26 @@ def numeric_value(column: Any) -> Any:
     return NumericValue(column)
 
 
+class FloatValue(FunctionElement[Any]):
+    """A `NumericValue` to compare with a bound, in float precision as in memory:
+    duckdb's `NUMERIC` keeps 3 decimals and 15 integer digits."""
+
+    name = "float_value"
+    type = Double()
+    inherit_cache = True
+
+
+@compiles(FloatValue)
+def _compile_float_value(element: FloatValue, compiler: Any, **kw: Any) -> str:
+    # unlike NUMERIC, DOUBLE parses `nan` and `inf`
+    value = f"TRY_CAST({compiler.process(element.clauses, **kw)} AS DOUBLE)"
+    return f"(CASE WHEN isfinite({value}) THEN {value} END)"
+
+
+compiles(FloatValue, "sqlite")(_compile_numeric_value_sqlite)
+compiles(FloatValue, "postgresql")(_compile_numeric_value_postgresql)
+
+
 class SqlSource:
     """The statement source a [`Query`][ftmq.Query] compiles against.
 
@@ -260,6 +280,8 @@ class Sql:
         op = self.COMPARATORS.get(c)
         if op is None:
             raise QueryError(f"Comparator not supported in SQL: `{c}`")
+        if isinstance(f, PropertyLeaf) and f.number is not None:
+            return getattr(FloatValue(column), op)(f.number)
         value = f.value
         # leaf values are strings, a Boolean column (`external`) needs bools
         if isinstance(column.type, Boolean):

@@ -871,3 +871,23 @@ def test_select_projects_entities():
     agg = Query().where(M(schema="Person")).aggregate(A(count=P("notes")))
     assert count_notes(agg)["count"]["properties.notes"] == 2
     assert count_notes(agg.select(P("name"))) == count_notes(agg)
+
+
+def test_query_numeric_bounds():
+    entity = make_entity(
+        {"id": "f", "schema": "Document", "properties": {"fileSize": ["20"]}}
+    )
+    assert not Query().where(P(fileSize__gte=100)).apply(entity)
+    assert Query().where(~P(fileSize__gte=100)).apply(entity)
+    assert Query().where(P(fileSize__lt="1e+16")).apply(entity)
+    # the leaf value stays a string, as on the wire
+    q = Query().where(P(fileSize__gte=100))
+    assert q.to_dict() == {
+        "q": {"and": [{"leaf": {"t": "P", "f": "fileSize", "op": "gte", "v": "100"}}]}
+    }
+    for value in ("abc", "1,000", "nan", "inf", None):
+        with pytest.raises(QueryError):
+            P(fileSize__gte=value)
+    # only bounds are numeric, dates stay strings
+    P(fileSize="abc")
+    P(date__gte="2024-10")

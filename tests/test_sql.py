@@ -2,6 +2,7 @@ import pytest
 import sqlalchemy as sa
 from followthemoney import Statement, StatementEntity, model
 from sqlalchemy import column, literal_column, table
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.selectable import Select
 
 from ftmq.query import A, C, G, M, P, Query, Year
@@ -989,3 +990,14 @@ def test_sql_facet_filter():
     assert "LIMIT 5 OFFSET 10" in res
     res = _literal(paged.sql.grouped_aggregations(P("beneficiary"), limit=5))
     assert "LIMIT 5" in res and "OFFSET" not in res
+
+
+def test_sql_numeric_bounds():
+    sql = _literal(Query().where(P(amountEur__gte=1000)).sql.canonical_ids)
+    number = "TRY_CAST(test_table.value AS DOUBLE)"
+    assert f"(CASE WHEN isfinite({number}) THEN {number} END) >= 1000.0" in sql
+    sql = Query().where(P(amountEur__gte=1000)).sql.canonical_ids
+    assert "pg_input_is_valid" in str(sql.compile(dialect=postgresql.dialect()))
+    # only a bound on a numeric property is cast
+    for q in (P(amountEur=1000), P(date__gte="2024")):
+        assert "CAST" not in _literal(Query().where(q).sql.canonical_ids)
