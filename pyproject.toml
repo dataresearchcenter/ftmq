@@ -62,7 +62,7 @@ black = ">=26.5.1,<27.0"
 isort = "^9.0.1"
 mypy = "^2.4.0"
 pre-commit = "^4.7.0"
-flake8 = ">=6.1,<8.0"
+flake8 = ">=7.5.0,<8.0"
 ipdb = "^0.13.13"
 commitizen = "^4.20.1"
 putfs = {extras = ["client"], version = "^0.6.5"}
