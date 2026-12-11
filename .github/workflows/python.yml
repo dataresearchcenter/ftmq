@@ -59,9 +59,10 @@ jobs:
         path: ~/.cache/pre-commit
         key: pre-commit-${{ runner.os }}-${{ env.PY }}-${{ hashFiles('.pre-commit-config.yaml') }}
     - name: Install dependencies
-      run: poetry install --with dev --all-extras
-    - name: Run pre-commit hooks
-      run: poetry run pre-commit run
+      # dependabot only bumps pyproject.toml, the committed lock is checked after the tests
+      run: |
+        poetry check --lock || poetry lock
+        poetry install --with dev --all-extras
     - name: Lint with flake8
       run: make lint
     - name: Test with pytest
@@ -75,6 +76,13 @@ jobs:
       with:
         flag-name: run-${{ matrix.python-version }}
         parallel: true
+    - name: Run pre-commit hooks
+      env:
+        # poetry-check catches a stale lock
+        SKIP: poetry-lock
+      run: |
+        git checkout poetry.lock
+        poetry run pre-commit run --all-files
 
   finish:
     needs: test
