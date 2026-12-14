@@ -30,7 +30,7 @@
     "access": "public"
   },
   "devDependencies": {
-    "@trivago/prettier-plugin-sort-imports": "^6.0.3",
+    "@trivago/prettier-plugin-sort-imports": "^7.0.0",
     "@types/node": "^26.6.11",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
