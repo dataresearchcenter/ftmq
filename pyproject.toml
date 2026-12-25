@@ -68,7 +68,7 @@ commitizen = "^4.20.1"
 putfs = {extras = ["client"], version = "^0.6.6"}
 zensical = "^0.1.6"
 mkdocs-autorefs = "^1.4.5"
-mkdocstrings-python = "^2.0.11"
+mkdocstrings-python = "^2.0.12"
 mkdocs-click = "^0.9.0"
 anystore = {extras = ["http", "s3"], version = "^1.7.1"}
 httpx = "^0.29.0"
