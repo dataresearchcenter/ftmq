@@ -64,7 +64,7 @@ mypy = "^2.4.1"
 pre-commit = "^4.7.0"
 flake8 = ">=7.5.0,<8.0"
 ipdb = "^0.13.13"
-commitizen = "^4.20.1"
+commitizen = "^4.21.0"
 putfs = {extras = ["client"], version = "^0.6.6"}
 zensical = "^0.1.6"
 mkdocs-autorefs = "^1.4.5"
